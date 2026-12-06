@@ -21,6 +21,20 @@ def package_project(output_zip: str = "WattWise_AI_Final_Submission.zip"):
         ".ipynb_checkpoints",
         ".claude",
         "kaggle",
+        "presentation_build",  # node tooling that generates the .pptx
+        "node_modules",
+    }
+
+    # Superseded drafts. The final report is reports/WattWise_AI_Report.pdf and the
+    # final slides are reports/WattWise_AI_Presentation.pptx; older versions are left out.
+    exclude_files = {
+        "reports/WattWise_AI_Report.md",
+        "reports/WattWise_AI_Report.html",
+        "reports/WattWise_AI_Report.docx",
+        # old slide deck, replaced by reports/WattWise_AI_Presentation.pptx (+ .pdf)
+        "reports/WattWise_AI_Slides.md",
+        "reports/WattWise_AI_Slides.html",
+        "reports/WattWise_AI_Slides.pdf",
     }
 
     file_count = 0
@@ -35,8 +49,10 @@ def package_project(output_zip: str = "WattWise_AI_Final_Submission.zip"):
                 continue
             if file.name == output_zip:
                 continue
+            if file.relative_to(root_dir).as_posix() in exclude_files:
+                continue
 
-            arcname = str(file.relative_to(root_dir))
+            arcname = file.relative_to(root_dir).as_posix()
             zipf.write(file, arcname)
             file_count += 1
 

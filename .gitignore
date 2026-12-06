@@ -23,3 +23,7 @@ htmlcov/
 
 # Raw Kaggle downloads (too large to commit)
 data/raw/kaggle/
+
+# Local tooling
+node_modules/
+.claude/
