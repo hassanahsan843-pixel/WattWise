@@ -10,18 +10,21 @@ import pandas as pd
 import joblib
 from sklearn.ensemble import IsolationForest
 from sklearn.metrics import precision_score, recall_score, f1_score, confusion_matrix
+import matplotlib
+matplotlib.use("Agg")  # file output only, no GUI
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-from src.features import get_feature_columns, build_features
+from src.features import get_feature_columns, build_features, WARMUP_HOURS
 
 
 def train_isolation_forest(
     features_df: pd.DataFrame,
-    contamination: float = 0.03,
+    contamination: float = 0.01,
     save_path: Optional[Union[str, Path]] = "models/isolation_forest.joblib",
     household_id: Optional[str] = None,
     n_estimators: int = 150,
+    max_samples: int = 4096,
     random_state: int = 42,
 ) -> IsolationForest:
     """
@@ -33,10 +36,11 @@ def train_isolation_forest(
 
     Args:
         features_df: DataFrame containing engineered features.
-        contamination: Expected proportion of anomalies (typically 0.01 to 0.05).
+        contamination: Share of training rows treated as outliers; 0.01 was chosen on a validation period.
         save_path: Optional file destination to persist trained model via joblib.
         household_id: Optional filter to train a per-household model. If None, trains cluster/cohort model.
         n_estimators: Number of isolation trees (150 offers stability and speed).
+        max_samples: Readings drawn to build each tree; 4096 (vs the default 256) was chosen on validation.
         random_state: Seed for reproducibility.
 
     Returns:
@@ -49,10 +53,13 @@ def train_isolation_forest(
             raise ValueError(f"No records found for household_id={household_id}")
 
     feature_cols = get_feature_columns()
+    if "history_hours" in df.columns and (df["history_hours"] >= WARMUP_HOURS).any():
+        df = df[df["history_hours"] >= WARMUP_HOURS]
     X = df[feature_cols].copy().fillna(0.0)
 
     model = IsolationForest(
         n_estimators=n_estimators,
+        max_samples=min(max_samples, len(X)),
         contamination=contamination,
         random_state=random_state,
         n_jobs=-1,
@@ -99,6 +106,8 @@ def score(
 
     df["anomaly_score"] = np.round(normalized_score, 4)
     df["anomaly_flag"] = (preds == -1)
+    if "history_hours" in df.columns:
+        df["anomaly_flag"] &= df["history_hours"] >= WARMUP_HOURS
 
     return df
 
@@ -208,7 +217,7 @@ def zscore_baseline(
 
 def evaluate_anomaly_detection(
     hourly_df: pd.DataFrame,
-    contamination: float = 0.03,
+    contamination: float = 0.01,
     train_split_ratio: float = 0.75,
     reports_dir: Union[str, Path] = "reports",
 ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
@@ -240,18 +249,16 @@ def evaluate_anomaly_detection(
     # Build features on clean training data
     train_featured = build_features(train_raw)
 
-    # Train Isolation Forest on train set
-    model = train_isolation_forest(
-        train_featured,
-        contamination=contamination,
-        save_path="models/isolation_forest.joblib",
-    )
+    # Evaluation model only: never overwrite the production model on disk
+    model = train_isolation_forest(train_featured, contamination=contamination, save_path=None)
 
-    # Inject anomalies into test split
-    test_injected = inject_anomalies(test_raw, seed=42, anomaly_rate=contamination)
+    # Inject anomalies into the test split
+    test_injected = inject_anomalies(test_raw, seed=42, anomaly_rate=0.03)
 
-    # Build features on test split with injected anomalies
-    test_featured = build_features(test_injected)
+    # Test features need the preceding history (lags, past profile); keep test rows only
+    history = train_raw.assign(true_anomaly=0, anomaly_type="normal")
+    combined = build_features(pd.concat([history, test_injected], ignore_index=True))
+    test_featured = combined[combined["timestamp"] >= split_timestamp].reset_index(drop=True)
 
     # Score with Isolation Forest
     scored_if = score(model, test_featured)
@@ -267,16 +274,16 @@ def evaluate_anomaly_detection(
     metrics = {
         "Model": ["Isolation Forest (WattWise)", "Rolling Z-Score Baseline"],
         "Precision": [
-            precision_score(y_true, y_pred_if, zero_division=0),
-            precision_score(y_true, y_pred_base, zero_division=0),
+            round(float(precision_score(y_true, y_pred_if, zero_division=0)), 4),
+            round(float(precision_score(y_true, y_pred_base, zero_division=0)), 4),
         ],
         "Recall": [
-            recall_score(y_true, y_pred_if, zero_division=0),
-            recall_score(y_true, y_pred_base, zero_division=0),
+            round(float(recall_score(y_true, y_pred_if, zero_division=0)), 4),
+            round(float(recall_score(y_true, y_pred_base, zero_division=0)), 4),
         ],
         "F1-Score": [
-            f1_score(y_true, y_pred_if, zero_division=0),
-            f1_score(y_true, y_pred_base, zero_division=0),
+            round(float(f1_score(y_true, y_pred_if, zero_division=0)), 4),
+            round(float(f1_score(y_true, y_pred_base, zero_division=0)), 4),
         ],
         "True Positives": [
             int(confusion_matrix(y_true, y_pred_if).ravel()[3]),
@@ -292,9 +299,26 @@ def evaluate_anomaly_detection(
         ],
     }
 
-    metrics_df = pd.DataFrame(metrics).round(4)
+    metrics_df = pd.DataFrame(metrics)
     csv_path = rep_path / "anomaly_metrics.csv"
     metrics_df.to_csv(csv_path, index=False)
+
+    # Breakdown by Anomaly Type (Recall per operational failure pattern)
+    type_breakdown = []
+    for atype in ["spike", "sustained_overnight", "sudden_drop"]:
+        mask = (scored_both["anomaly_type"] == atype).values
+        n_inj = int(mask.sum())
+        rec_if = float(y_pred_if[mask].mean()) if n_inj > 0 else 0.0
+        rec_base = float(y_pred_base[mask].mean()) if n_inj > 0 else 0.0
+        type_breakdown.append({
+            "Anomaly Type": atype,
+            "Injected Count": n_inj,
+            "Isolation Forest Recall": round(rec_if, 4),
+            "Z-Score Baseline Recall": round(rec_base, 4),
+        })
+
+    type_df = pd.DataFrame(type_breakdown)
+    type_df.to_csv(rep_path / "anomaly_type_breakdown.csv", index=False)
 
     # Generate Publication Plots
     # Plot 1: Anomaly timeline on a sample household

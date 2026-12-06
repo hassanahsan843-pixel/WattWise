@@ -45,7 +45,7 @@ def evaluate_all(
     print("[Evaluation] Evaluating Anomaly Detection against Baseline...")
     anom_metrics, anom_details = evaluate_anomaly_detection(
         df_hourly,
-        contamination=0.03,
+        contamination=0.01,
         train_split_ratio=0.75,
         reports_dir=rep_p,
     )

@@ -1,128 +1,139 @@
 """
-forecast.py - Multi-step electricity consumption forecasting using Random Forest
-with uncertainty intervals from tree variance and baseline comparison.
+forecast.py - Direct multi-step electricity forecasting with a Random Forest.
+
+For a forecast starting at an "origin" hour, every future hour is predicted from
+information known BEFORE the origin (the same weekly slot in the last 4 weeks,
+the same hour of day in the last 28 days, recent average level) plus the calendar
+and a seasonal temperature estimate. Predictions are never fed back as inputs,
+so errors do not accumulate over the 30 days.
 """
 
 from pathlib import Path
-from typing import Dict, Any, Tuple, Optional, Union, List
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+import joblib
+import matplotlib
+matplotlib.use("Agg")  # file output only, no GUI
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import joblib
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.metrics import mean_absolute_error, mean_squared_error, mean_absolute_percentage_error
-import matplotlib.pyplot as plt
+from sklearn.metrics import mean_absolute_error, mean_squared_error
+
+from src.preprocess import merge_context
+
+MAX_HORIZON = 720     # 30 days
+MIN_HISTORY = 168     # one week is the least that gives a weekly slot
+WINDOW = 672          # 28 days of history are used
+
+
+def get_forecast_feature_cols() -> List[str]:
+    """Feature columns consumed by the Random Forest forecaster."""
+    return [
+        "slot_week_1", "slot_week_2", "slot_week_3", "slot_week_4",
+        "slot_median", "slot_mean", "hour_median_28d", "hour_mean_28d",
+        "level_7d", "level_28d",
+        "hour", "dayofweek", "is_holiday", "temperature", "days_ahead",
+    ]
+
+
+def _hourly_series(df: pd.DataFrame) -> pd.Series:
+    """One household's kWh on a continuous hourly index (missing hours are NaN)."""
+    series = df.assign(timestamp=pd.to_datetime(df["timestamp"])).set_index("timestamp")["kwh"]
+    return series[~series.index.duplicated()].sort_index().asfreq("1h").astype(float)
+
+
+def _calendar(times: pd.DatetimeIndex) -> pd.DataFrame:
+    """Calendar inputs. Temperature is the seasonal estimate, as future weather is unknown."""
+    context = merge_context(pd.DataFrame({"timestamp": times}))
+    return pd.DataFrame({
+        "hour": times.hour,
+        "dayofweek": times.day_of_week,
+        "is_holiday": context["is_holiday"].to_numpy(),
+        "temperature": context["temperature"].to_numpy(),
+    })
+
+
+def _origin_features(history: np.ndarray, calendar: pd.DataFrame) -> pd.DataFrame:
+    """Features for len(calendar) hours that follow `history` (values before the origin)."""
+    horizon = len(calendar)
+    past = np.full(WINDOW, np.nan)
+    recent = history[-WINDOW:]
+    past[WINDOW - len(recent):] = recent
+
+    level_28 = np.nanmean(past) if np.isfinite(past).any() else 0.0
+    level_7 = np.nanmean(past[-168:]) if np.isfinite(past[-168:]).any() else level_28
+
+    steps = np.arange(horizon)
+    weeks = past.reshape(4, 168)[::-1]                    # row 0 = most recent week
+    slots = pd.DataFrame(weeks[:, steps % 168].T)         # horizon x 4
+    days = pd.DataFrame(past.reshape(28, 24).T)           # 24 x 28
+    by_hour = steps % 24
+
+    out = pd.DataFrame({f"slot_week_{k + 1}": slots[k] for k in range(4)})
+    out["slot_median"] = slots.median(axis=1)
+    out["slot_mean"] = slots.mean(axis=1)
+    out["hour_median_28d"] = days.median(axis=1).to_numpy()[by_hour]
+    out["hour_mean_28d"] = days.mean(axis=1).to_numpy()[by_hour]
+    out = out.fillna(level_28)
+    out["level_7d"] = level_7
+    out["level_28d"] = level_28
+    for col in calendar.columns:
+        out[col] = calendar[col].to_numpy()
+    out["days_ahead"] = steps / 24.0
+    return out[get_forecast_feature_cols()].astype(np.float32)
 
 
 def make_forecast_features(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Construct predictive lag, calendar, and weather features for energy forecasting.
-
-    Features generated:
-      - lag_24h: Consumption 24 hours prior (daily cycle).
-      - lag_168h: Consumption 168 hours prior (weekly cycle - same hour last week).
-      - rolling_24h_mean: Moving average of prior 24 hours.
-      - rolling_168h_mean: Moving average of prior 7 days.
-      - hour: Hour of day [0-23].
-      - dayofweek: Day of week [0-6].
-      - month: Month of year [1-12].
-      - is_holiday: UK bank holiday flag [0 or 1].
-      - temperature: Outdoor temperature in Celsius.
-
-    Args:
-        df: Enriched DataFrame with ['timestamp', 'kwh', 'temperature', 'is_holiday'].
-
-    Returns:
-        DataFrame containing forecast features and target 'kwh'.
+    Build training rows: for each household take a forecast origin every week and
+    create one row per future hour (up to 30 days) with the actual kWh as target.
+    Only data inside `df` is used, so pass the training period only.
     """
-    df = df.copy()
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
-    df = df.sort_values("timestamp").reset_index(drop=True)
+    if "household_id" not in df.columns:
+        df = df.assign(household_id="SINGLE")
 
-    df["hour"] = df["timestamp"].dt.hour
-    df["dayofweek"] = getattr(df["timestamp"].dt, "day_of_week", getattr(df["timestamp"].dt, "dayofweek", 0))
-    df["month"] = df["timestamp"].dt.month
-
-    if "is_holiday" not in df.columns:
-        df["is_holiday"] = 0
-    if "temperature" not in df.columns:
-        df["temperature"] = 12.0
-
-    # Lags (strictly historical to prevent leakage)
-    df["lag_24h"] = df["kwh"].shift(24)
-    df["lag_168h"] = df["kwh"].shift(168)
-
-    # Rolling means of prior hours
-    shifted = df["kwh"].shift(1)
-    df["rolling_24h_mean"] = shifted.rolling(window=24, min_periods=6).mean()
-    df["rolling_168h_mean"] = shifted.rolling(window=168, min_periods=24).mean()
-
-    # Clean initial missing values from lag creation
-    df["lag_24h"] = df["lag_24h"].bfill().fillna(df["kwh"].mean())
-    df["lag_168h"] = df["lag_168h"].bfill().fillna(df["kwh"].mean())
-    df["rolling_24h_mean"] = df["rolling_24h_mean"].bfill().fillna(df["kwh"].mean())
-    df["rolling_168h_mean"] = df["rolling_168h_mean"].bfill().fillna(df["kwh"].mean())
-
-    return df
-
-
-def get_forecast_feature_cols() -> List[str]:
-    """Feature columns consumed by the Random Forest forecasting model."""
-    return [
-        "lag_24h",
-        "lag_168h",
-        "rolling_24h_mean",
-        "rolling_168h_mean",
-        "hour",
-        "dayofweek",
-        "month",
-        "is_holiday",
-        "temperature",
-    ]
+    frames = []
+    for household, group in df.groupby("household_id"):
+        series = _hourly_series(group)
+        calendar = _calendar(series.index)
+        values = series.to_numpy()
+        for origin in range(MIN_HISTORY, len(values), 168):
+            end = min(origin + MAX_HORIZON, len(values))
+            rows = _origin_features(values[:origin], calendar.iloc[origin:end])
+            rows["kwh"] = values[origin:end]
+            rows["timestamp"] = series.index[origin:end]
+            rows["household_id"] = household
+            frames.append(rows)
+    if not frames:
+        raise ValueError("Need more than 7 days of readings to build forecast training rows.")
+    return pd.concat(frames, ignore_index=True).dropna(subset=["kwh"])
 
 
 def train_rf(
     train_df: pd.DataFrame,
     save_path: Optional[Union[str, Path]] = "models/rf_forecast.joblib",
-    n_estimators: int = 120,
+    n_estimators: int = 60,
     random_state: int = 42,
 ) -> RandomForestRegressor:
-    """
-    Train a Random Forest Regressor to forecast hourly electricity consumption.
-
-    Random Forest is chosen because:
-      1. It effectively models complex non-linear interactions between hour, weekday, and temperature.
-      2. It requires no feature scaling and is robust to remaining noise or extreme spikes.
-      3. The ensemble of independent trees naturally yields predictive variance, providing an empirical
-         uncertainty confidence interval without external parametric assumptions.
-
-    Args:
-        train_df: Prepared training DataFrame containing forecast features and target 'kwh'.
-        save_path: Location to persist the trained model.
-        n_estimators: Number of trees in the forest.
-        random_state: Seed for reproducibility.
-
-    Returns:
-        Fitted RandomForestRegressor model.
-    """
-    feature_cols = get_forecast_feature_cols()
-    X_train = train_df[feature_cols].copy().fillna(0.0)
-    y_train = train_df["kwh"].values
-
+    """Fit the Random Forest on rows produced by make_forecast_features."""
+    large = len(train_df) > 200_000
     model = RandomForestRegressor(
         n_estimators=n_estimators,
         max_depth=16,
-        min_samples_split=4,
-        min_samples_leaf=2,
+        # Chosen on a November 2013 validation month (src/tune_forecast.py)
+        min_samples_leaf=50 if large else 5,
+        max_samples=0.1 if large else None,
+        max_features=0.8,
         random_state=random_state,
         n_jobs=-1,
     )
-    model.fit(X_train, y_train)
+    model.fit(train_df[get_forecast_feature_cols()].to_numpy(), train_df["kwh"].to_numpy())
 
     if save_path:
         out_p = Path(save_path)
         out_p.parent.mkdir(parents=True, exist_ok=True)
-        joblib.dump(model, out_p)
-
+        joblib.dump(model, out_p, compress=3)
     return model
 
 
@@ -132,184 +143,108 @@ def predict(
     horizon_days: int = 30,
 ) -> pd.DataFrame:
     """
-    Generate multi-step hourly consumption forecast over the requested horizon.
-    Computes lower (10th percentile) and upper (90th percentile) confidence bounds
-    from the individual prediction spread across all decision trees in the forest.
-
-    Args:
-        model: Trained RandomForestRegressor.
-        history: Recent consumption history (at least 7-14 days required to seed lags).
-        horizon_days: Forecast horizon in days (e.g. 7, 14, 30 days).
-
-    Returns:
-        DataFrame with ['timestamp', 'predicted_kwh', 'lower_bound', 'upper_bound'].
+    Forecast the hours after the end of one household's history (up to 30 days).
+    The 10th and 90th percentiles of the individual tree predictions give the spread.
     """
-    feature_cols = get_forecast_feature_cols()
-    hist_clean = history.sort_values("timestamp").copy()
-    last_timestamp = pd.to_datetime(hist_clean["timestamp"].iloc[-1])
+    hours = horizon_days * 24
+    if hours > MAX_HORIZON:
+        raise ValueError("The forecaster supports at most 30 days.")
+    series = _hourly_series(history)
+    times = pd.date_range(series.index[-1] + pd.Timedelta(hours=1), periods=hours, freq="1h")
+    x = _origin_features(series.to_numpy(), _calendar(times)).to_numpy()
 
-    # Generate future hourly timestamps
-    total_hours = horizon_days * 24
-    future_timestamps = pd.date_range(
-        start=last_timestamp + pd.Timedelta(hours=1),
-        periods=total_hours,
-        freq="1h",
-    )
-
-    # Initialize simulation series with recent kwh history
-    # We maintain a working buffer of kwh values to recursively generate autoregressive lags
-    kwh_buffer = list(hist_clean["kwh"].values)
-    temp_profile = hist_clean["temperature"].mean() if "temperature" in hist_clean else 12.0
-
-    forecast_records = []
-
-    for ts in future_timestamps:
-        hour = ts.hour
-        dayofweek = getattr(ts, "day_of_week", getattr(ts, "dayofweek", 0))
-        month = ts.month
-        is_holiday = 1 if (dayofweek >= 5) else 0  # simplified or UK holiday check
-
-        # Seasonal temperature fluctuation
-        day_of_yr = getattr(ts, "day_of_year", getattr(ts, "dayofyear", 1))
-        temp_val = 12.0 - 7.0 * np.cos(2 * np.pi * (day_of_yr - 15) / 365.25) + 2.5 * np.sin(2 * np.pi * (hour - 8) / 24.0)
-
-        # Autoregressive lags from the buffer
-        lag_24h = kwh_buffer[-24] if len(kwh_buffer) >= 24 else kwh_buffer[-1]
-        lag_168h = kwh_buffer[-168] if len(kwh_buffer) >= 168 else lag_24h
-        rolling_24 = np.mean(kwh_buffer[-24:]) if len(kwh_buffer) >= 24 else np.mean(kwh_buffer)
-        rolling_168 = np.mean(kwh_buffer[-168:]) if len(kwh_buffer) >= 168 else rolling_24
-
-        x_row = np.array([[
-            lag_24h,
-            lag_168h,
-            rolling_24,
-            rolling_168,
-            hour,
-            dayofweek,
-            month,
-            is_holiday,
-            temp_val,
-        ]])
-
-        # Extract predictions from every individual tree to quantify ensemble uncertainty
-        tree_preds = np.array([tree.predict(x_row)[0] for tree in model.estimators_])
-
-        mean_pred = float(np.mean(tree_preds))
-        lower_pred = float(np.percentile(tree_preds, 10))
-        upper_pred = float(np.percentile(tree_preds, 90))
-
-        # Ensure energy is non-negative
-        mean_pred = max(0.01, mean_pred)
-        lower_pred = max(0.005, lower_pred)
-        upper_pred = max(mean_pred, upper_pred)
-
-        # Append predicted value to rolling buffer for subsequent autoregressive steps
-        kwh_buffer.append(mean_pred)
-
-        forecast_records.append({
-            "timestamp": ts,
-            "predicted_kwh": round(mean_pred, 4),
-            "lower_bound": round(lower_pred, 4),
-            "upper_bound": round(upper_pred, 4),
-        })
-
-    return pd.DataFrame(forecast_records)
+    trees = np.stack([tree.predict(x) for tree in model.estimators_])
+    mean = np.maximum(trees.mean(axis=0), 0.0)
+    lower = np.clip(np.percentile(trees, 10, axis=0), 0.0, mean)
+    upper = np.maximum(np.percentile(trees, 90, axis=0), mean)
+    return pd.DataFrame({
+        "timestamp": times,
+        "predicted_kwh": mean.round(4),
+        "lower_bound": lower.round(4),
+        "upper_bound": upper.round(4),
+    })
 
 
-def naive_baseline_forecast(
-    history_df: pd.DataFrame,
-    test_df: pd.DataFrame,
-) -> np.ndarray:
-    """
-    Standard Naive Baseline: 'Same day last week' (lag 168h).
-    For any hour t in the test set, predicted consumption is consumption at t - 168 hours.
-    """
-    combined = pd.concat([history_df, test_df], ignore_index=True).sort_values("timestamp")
-    combined["naive_pred"] = combined["kwh"].shift(168).bfill()
-    test_preds = combined.loc[combined["timestamp"].isin(test_df["timestamp"]), "naive_pred"]
-    return test_preds.values
+def naive_baseline_forecast(history: pd.DataFrame, horizon_hours: int, weeks: int = 1) -> np.ndarray:
+    """Repeat last week (weeks=1), or the per-slot median of the last `weeks` weeks."""
+    values = _hourly_series(history).to_numpy()[-168 * weeks:]
+    pattern = pd.DataFrame(values.reshape(weeks, 168)).median(axis=0)
+    return np.resize(pattern.fillna(np.nanmean(values)).to_numpy(), horizon_hours)
 
 
 def evaluate_forecasting(
     hourly_df: pd.DataFrame,
     test_days: int = 30,
     reports_dir: Union[str, Path] = "reports",
+    tariff_per_kwh: float = 0.28,
 ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
     """
-    Evaluate Random Forest Forecaster against the Naive Baseline (Same Day Last Week)
-    using a strict chronological time-based split (no random shuffling).
+    Train on everything before the last `test_days`, forecast that whole period for
+    every household, and compare with two simple baselines.
 
-    Computes:
-      - MAE (Mean Absolute Error, in kWh)
-      - RMSE (Root Mean Squared Error, in kWh)
-      - MAPE (Mean Absolute Percentage Error, in %)
+    Reports hourly MAE, RMSE, WAPE (MAPE is meaningless when readings are near zero)
+    and the mean absolute error of the period's energy cost per household.
     """
     rep_path = Path(reports_dir)
-    rep_path.mkdir(parents=True, exist_ok=True)
     (rep_path / "figures").mkdir(parents=True, exist_ok=True)
 
-    # Use single representative household or aggregate for benchmark evaluation
-    h_id = hourly_df["household_id"].iloc[0]
-    h_df = hourly_df[hourly_df["household_id"] == h_id].sort_values("timestamp").reset_index(drop=True)
+    data = hourly_df.dropna(subset=["kwh"])
+    cutoff = data["timestamp"].max().normalize() - pd.Timedelta(days=test_days - 1)
+    train_raw = data[data["timestamp"] < cutoff]
+    test_raw = data[data["timestamp"] >= cutoff]
 
-    # Time-based split: last `test_days` for evaluation
-    split_cutoff = h_df["timestamp"].max() - pd.Timedelta(days=test_days)
-    train_raw = h_df[h_df["timestamp"] < split_cutoff].copy()
-    test_raw = h_df[h_df["timestamp"] >= split_cutoff].copy()
+    # Evaluation model only: never overwrite the production model on disk
+    model = train_rf(make_forecast_features(train_raw), save_path=None)
 
-    # Feature engineering
-    full_featured = make_forecast_features(h_df)
-    train_feat = full_featured[full_featured["timestamp"] < split_cutoff]
-    test_feat = full_featured[full_featured["timestamp"] >= split_cutoff]
+    hours = test_days * 24
+    grid = pd.date_range(cutoff, periods=hours, freq="1h")
+    ids = sorted(test_raw["household_id"].unique())
+    rf, naive, median4, actual_rows = [], [], [], []
+    for household in ids:
+        history = train_raw[train_raw["household_id"] == household]
+        truth = test_raw[test_raw["household_id"] == household].set_index("timestamp")["kwh"]
+        actual_rows.append(truth.reindex(grid).to_numpy())
+        forecast = predict(model, history, test_days).set_index("timestamp")["predicted_kwh"]
+        rf.append(forecast.reindex(grid).to_numpy())
+        naive.append(naive_baseline_forecast(history, hours))
+        median4.append(naive_baseline_forecast(history, hours, weeks=4))
 
-    # Train Random Forest
-    rf_model = train_rf(train_feat, save_path="models/rf_forecast.joblib")
+    actual = np.stack(actual_rows)
+    seen = ~np.isnan(actual)  # missing test hours are not scored
+    preds = {
+        "Random Forest Forecaster": np.stack(rf),
+        "Naive Baseline (Repeat Last Week)": np.stack(naive),
+        "4-Week Median Baseline": np.stack(median4),
+    }
 
-    # Predict on test set
-    feature_cols = get_forecast_feature_cols()
-    X_test = test_feat[feature_cols].copy().fillna(0.0)
-    rf_preds = rf_model.predict(X_test)
-    y_true = test_feat["kwh"].values
-
-    # Naive Baseline: same hour last week
-    naive_preds = test_feat["lag_168h"].values
-
-    # Metrics
-    mae_rf = mean_absolute_error(y_true, rf_preds)
-    rmse_rf = np.sqrt(mean_squared_error(y_true, rf_preds))
-    mape_rf = mean_absolute_percentage_error(y_true, np.clip(rf_preds, 0.01, None)) * 100
-
-    mae_naive = mean_absolute_error(y_true, naive_preds)
-    rmse_naive = np.sqrt(mean_squared_error(y_true, naive_preds))
-    mape_naive = mean_absolute_percentage_error(y_true, np.clip(naive_preds, 0.01, None)) * 100
-
-    metrics_df = pd.DataFrame({
-        "Model": ["Random Forest Forecaster", "Naive Baseline (Same Day Last Week)"],
-        "MAE (kWh)": [round(mae_rf, 4), round(mae_naive, 4)],
-        "RMSE (kWh)": [round(rmse_rf, 4), round(rmse_naive, 4)],
-        "MAPE (%)": [round(mape_rf, 2), round(mape_naive, 2)],
-    })
-
+    rows = []
+    for name, p in preds.items():
+        truth, guess = actual[seen], p[seen]
+        cost_err = np.abs(np.where(seen, p - actual, 0.0).sum(axis=1)) * tariff_per_kwh
+        rows.append({
+            "Model": name,
+            "MAE (kWh)": round(float(mean_absolute_error(truth, guess)), 4),
+            "RMSE (kWh)": round(float(np.sqrt(mean_squared_error(truth, guess))), 4),
+            "WAPE (%)": round(float(np.abs(guess - truth).sum() / truth.sum()) * 100, 2),
+            "Mean Energy Cost Error (GBP)": round(float(cost_err.mean()), 2),
+        })
+    metrics_df = pd.DataFrame(rows)
     metrics_df.to_csv(rep_path / "forecast_metrics.csv", index=False)
 
-    # Visualization: Actual vs Predicted over a sample week
-    sample_window = 168  # 1 week of hours
     plt.figure(figsize=(14, 5))
-    ts_slice = test_feat["timestamp"].iloc[:sample_window]
-    plt.plot(ts_slice, y_true[:sample_window], label="Actual Consumption", color="#2ca02c", lw=2)
-    plt.plot(ts_slice, rf_preds[:sample_window], label="Random Forest Forecast", color="#1f77b4", linestyle="--", lw=1.8)
-    plt.plot(ts_slice, naive_preds[:sample_window], label="Naive Baseline (Last Week)", color="#7f7f7f", linestyle=":", alpha=0.8)
-
-    plt.title(f"WattWise AI: Electricity Forecast vs Actuals (Household {h_id})", fontsize=13, fontweight="bold")
-    plt.xlabel("Timestamp", fontsize=11)
-    plt.ylabel("Electricity Usage (kWh)", fontsize=11)
+    week = grid[:168]
+    plt.plot(week, actual[0][:168], label="Actual", color="#2ca02c", lw=1.8)
+    plt.plot(week, preds["Random Forest Forecaster"][0][:168], label="Random Forest",
+             color="#1f77b4", ls="--")
+    plt.plot(week, preds["Naive Baseline (Repeat Last Week)"][0][:168], label="Repeat last week",
+             color="#7f7f7f", ls=":")
+    plt.title(f"Forecast vs actual, first test week (household {ids[0]})")
+    plt.xlabel("Timestamp")
+    plt.ylabel("kWh per hour")
     plt.legend(loc="upper right")
     plt.tight_layout()
     plt.savefig(rep_path / "figures" / "forecast_actual_vs_predicted.png", dpi=200)
     plt.close()
 
-    return metrics_df, {
-        "train_size": len(train_raw),
-        "test_size": len(test_raw),
-        "household_evaluated": h_id,
-    }
+    return metrics_df, {"train_size": len(train_raw), "test_size": len(test_raw),
+                        "households_evaluated": len(ids)}

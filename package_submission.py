@@ -19,6 +19,8 @@ def package_project(output_zip: str = "WattWise_AI_Final_Submission.zip"):
         ".pytest_cache",
         "__pycache__",
         ".ipynb_checkpoints",
+        ".claude",
+        "kaggle",
     }
 
     file_count = 0

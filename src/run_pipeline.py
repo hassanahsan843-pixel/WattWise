@@ -21,10 +21,6 @@ import warnings
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pandas as pd
-try:
-    pd.set_option("io.parquet.engine", "fastparquet")
-except Exception:
-    pass
 warnings.filterwarnings("ignore")
 
 from src.preprocess import (
@@ -47,9 +43,9 @@ def run_full_pipeline():
     print("WATTWISE AI: END-TO-END DATA & MODEL TRAINING PIPELINE")
     print("=" * 65)
 
-    raw_path = Path("data/raw/london_smart_meters_sample.csv")
+    raw_path = Path("data/raw/london_smart_meters_2013.csv")
     if not raw_path.exists():
-        raise FileNotFoundError(f"Raw data file not found at {raw_path}. Run generate_sample_data.py first.")
+        raise FileNotFoundError(f"Raw data file not found at {raw_path}. Run: python -m src.prepare_real_data")
 
     weather_path = Path("data/raw/weather_hourly_darksky.csv")
     holidays_path = Path("data/raw/uk_bank_holidays.csv")
@@ -77,6 +73,8 @@ def run_full_pipeline():
     print("\n[Step 1.4] Resampling half-hourly readings to hourly and daily aggregations...")
     df_hourly = resample_readings(df_clean, freq="h")
     df_daily = resample_readings(df_clean, freq="D")
+    # Hours with no reading at all (long gaps) are dropped rather than invented
+    df_hourly = df_hourly.dropna(subset=["kwh"]).reset_index(drop=True)
 
     # 5. Merge Weather and Bank Holidays Context
     print("\n[Step 1.5] Merging London temperature and UK bank holidays...")
@@ -110,7 +108,7 @@ def run_full_pipeline():
     print("\n[Step 2] Training Isolation Forest & Evaluating against Z-Score Baseline...")
     anomaly_metrics_df, anom_details = evaluate_anomaly_detection(
         df_hourly,
-        contamination=0.03,
+        contamination=0.01,
         train_split_ratio=0.75,
         reports_dir=rep_dir,
     )
@@ -119,7 +117,7 @@ def run_full_pipeline():
     # Also train and save global model on all available feature data
     print("Fitting production Isolation Forest on full dataset...")
     full_features = build_features(df_hourly)
-    train_isolation_forest(full_features, contamination=0.03, save_path=models_dir / "isolation_forest.joblib")
+    train_isolation_forest(full_features, contamination=0.01, save_path=models_dir / "isolation_forest.joblib")
 
     # Step 3: Forecasting Model & Evaluation
     print("\n[Step 3] Training Random Forest Regressor & Evaluating against Naive Baseline...")

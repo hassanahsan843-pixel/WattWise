@@ -1,3 +1,4 @@
-Model,MAE (kWh),RMSE (kWh),MAPE (%)
-Random Forest Forecaster,0.0306,0.0393,4.07
-Naive Baseline (Same Day Last Week),0.0353,0.045,4.63
+Model,MAE (kWh),RMSE (kWh),WAPE (%),Mean Energy Cost Error (GBP)
+Random Forest Forecaster,0.4009,0.7286,43.58,24.3
+Naive Baseline (Repeat Last Week),0.4938,0.927,53.69,26.72
+4-Week Median Baseline,0.4189,0.7892,45.55,30.61
