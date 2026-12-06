@@ -70,6 +70,7 @@ def recommend(
     pattern_type: str,
     magnitude: float = 1.0,
     tariff_per_kwh: float = DEFAULT_TARIFF_PER_KWH,
+    events_per_month: float = 20.0,
 ) -> List[Dict[str, Any]]:
     """
     Generate actionable energy-saving recommendations based on the detected anomaly pattern.
@@ -81,6 +82,7 @@ def recommend(
         pattern_type: Anomaly pattern classification ('night_spike', 'sustained_baseload',
                       'evening_peak', 'weather_related', 'sudden_drop', or 'normal').
         magnitude: Estimated excess consumption in kWh (e.g. difference between actual and normal).
+        events_per_month: Assumed recurrences per month (1 if magnitude is already monthly).
         tariff_per_kwh: Configurable electricity unit rate in £ per kWh.
 
     Returns:
@@ -95,7 +97,7 @@ def recommend(
 
     # Calculate conservative monthly projected impact (assuming similar pattern recurs across 30 days)
     # E.g. recurring weekly or daily pattern
-    monthly_excess_kwh = excess_kwh * 20.0  # conservative recurring multiplier
+    monthly_excess_kwh = excess_kwh * events_per_month  # assumed recurrence
 
     items = RECOMMENDATION_CATALOG[pattern_type]
     recommendations = []

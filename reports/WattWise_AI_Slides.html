@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>WattWise AI - Slide Deck Presentation</title>
+<style>
+    body {
+        margin: 0;
+        padding: 0;
+        background: #0F172A;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .slide {
+        background: #FFFFFF;
+        width: 960px;
+        min-height: 540px;
+        margin: 30px auto;
+        padding: 40px 60px;
+        box-sizing: border-box;
+        border-radius: 8px;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        page-break-after: always;
+    }
+    .slide-number {
+        position: absolute;
+        top: 20px;
+        right: 30px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #94A3B8;
+    }
+    h1 { color: #1E3A8A; font-size: 26px; margin-top: 0; }
+    h2 { color: #1E3A8A; font-size: 22px; margin-top: 0; border-bottom: 2px solid #E2E8F0; padding-bottom: 6px; }
+    h3 { color: #2563EB; font-size: 17px; margin-top: 4px; }
+    p, li { font-size: 13px; color: #334155; line-height: 1.5; }
+    li { margin-bottom: 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 12px 0; }
+    th, td { border: 1px solid #CBD5E1; padding: 6px 10px; text-align: left; }
+    th { background: #F1F5F9; font-weight: 600; color: #1E293B; }
+    pre { background: #F8FAFC; color: #0F172A; border: 1px solid #E2E8F0; padding: 10px; border-radius: 4px; font-size: 11px; }
+    img { max-width: 80%; height: auto; border: 1px solid #E2E8F0; border-radius: 4px; display: block; margin: 0 auto; }
+    .caption { display: none; }
+    img { max-height: 350px; }
+    @page { size: 960px 600px; margin: 0; }
+    @media print {
+        body { background: #FFF; }
+        .slide { margin: 0; box-shadow: none; border-radius: 0; width: 960px; height: 598px; min-height: 0; overflow: hidden; padding: 24px 50px; break-after: page; }
+        .slide:last-child { break-after: auto; }
+    }
+</style>
+</head>
+<body>
+<div class='slide' id='slide-1'>
+<div class='slide-number'>1</div>
+<h1>WattWise AI</h1>
+<h3>Electricity anomaly detection and bill forecasting</h3>
+<p>AI2002 Artificial Intelligence, Path A (Software-Based)</p>
+<p><strong>Group No.:</strong> ______________  <strong>Section:</strong> ______________<br></p>
+<p><strong>Member 1 (Name &amp; Roll#):</strong> ______________________________<br></p>
+<p><strong>Member 2 (Name &amp; Roll#):</strong> ______________________________<br></p>
+<p><strong>Member 3 (Name &amp; Roll#):</strong> ______________________________<br></p>
+</div>
+<div class='slide' id='slide-2'>
+<div class='slide-number'>2</div>
+<h2>Problem and Motivation</h2>
+<ul>
+<li>Bills arrive after the electricity has been used.</li>
+<li>Faults and appliances left on can go unnoticed for weeks.</li>
+<li>Charts show usage but do not say which hours are unusual.</li>
+<li><strong>User:</strong> a household bill payer with a smart meter.</li>
+</ul>
+</div>
+<div class='slide' id='slide-3'>
+<div class='slide-number'>3</div>
+<h2>Proposed Solution</h2>
+<ol>
+<li>Flag unusual hours (Isolation Forest).</li>
+<li>Explain each flag against the usual pattern.</li>
+<li>Forecast 7 to 30 days and estimate the bill (Random Forest).</li>
+<li>Suggest what to check.</li>
+<li>All inside a Streamlit app.</li>
+</ol>
+</div>
+<div class='slide' id='slide-4'>
+<div class='slide-number'>4</div>
+<h2>Pipeline</h2>
+<div class='img-container'><img src='figures/system_pipeline_diagram.png' alt='System pipeline'></div>
+</div>
+<div class='slide' id='slide-5'>
+<div class='slide-number'>5</div>
+<h2>Dataset</h2>
+<ul>
+<li><strong>Real data:</strong> Smart meters in London (Kaggle), Low Carbon London trial.</li>
+<li>50 households with the most complete 2013 records.</li>
+<li>875,976 half-hourly readings, 438,000 hourly rows.</li>
+<li>Fields: household, timestamp, kWh; plus London weather and holidays.</li>
+<li>Preprocessing: types, duplicates, short-gap interpolation, hourly totals.</li>
+<li>No fault labels, so test anomalies are injected.</li>
+</ul>
+</div>
+<div class='slide' id='slide-6'>
+<div class='slide-number'>6</div>
+<h2>AI/ML Techniques</h2>
+<table><tr><th>Model</th><th>Why</th><th>Input and output</th></tr><tr><td>Isolation Forest</td><td>No fault labels exist</td><td>6 deviation features to anomaly score and flag</td></tr><tr><td>Random Forest</td><td>Non-linear, fast, gives tree spread</td><td>15 past-usage and calendar features to hourly kWh</td></tr></table>
+<p>Baselines: rolling 3-sigma Z-score; repeat last week and 4-week median.</p>
+</div>
+<div class='slide' id='slide-7'>
+<div class='slide-number'>7</div>
+<h2>Implementation</h2>
+<ul>
+<li>Modular Python in <code>src/</code>; 8-tab Streamlit dashboard in <code>app/</code> with a live replay monitor.</li>
+<li>150 isolation trees, 4,096 samples each, contamination 0.01.</li>
+<li>60 regression trees, depth 16, direct 30-day forecasting.</li>
+<li>Explanations and recommendations are rules applied to model output.</li>
+</ul>
+</div>
+<div class='slide' id='slide-8'>
+<div class='slide-number'>8</div>
+<h2>Hyperparameter Tuning</h2>
+<p>Chosen on validation periods only (test months untouched).</p>
+<table><tr><th>Isolation Forest (validation)</th><th>F1</th><th>Drop recall</th></tr><tr><td>Before: 5 features, 256 samples</td><td>0.62</td><td>1%</td></tr><tr><td><strong>After: + log-ratio features, 4,096 samples</strong></td><td><strong>0.76</strong></td><td><strong>71%</strong></td></tr></table>
+<ul>
+<li>30 grid settings: contamination, sample size, feature set.</li>
+<li>Random Forest: 30 settings tried; MAE varied only 0.389 to 0.391, so the model is stable.</li>
+</ul>
+</div>
+<div class='slide' id='slide-9'>
+<div class='slide-number'>9</div>
+<h2>Testing</h2>
+<ul>
+<li>16 automated tests pass.</li>
+<li>Valid, anomalous and invalid sample CSV files.</li>
+<li>Rejected inputs: missing columns, empty file, less than 14 days.</li>
+<li>Checks that features use no future values and households do not mix.</li>
+</ul>
+</div>
+<div class='slide' id='slide-10'>
+<div class='slide-number'>10</div>
+<h2>Results: Anomaly Detection</h2>
+<p>Test: last 3 months, 3,285 injected anomalies.</p>
+<table><tr><th>Model</th><th>Precision</th><th>Recall</th><th>F1-Score</th><th>True Positives</th><th>False Positives</th><th>False Negatives</th></tr><tr><td>Isolation Forest (WattWise)</td><td><strong>0.7833</strong></td><td><strong>0.7747</strong></td><td><strong>0.7790</strong></td><td>2,545</td><td>704</td><td>740</td></tr><tr><td>Rolling Z-Score Baseline</td><td>0.4221</td><td>0.4463</td><td>0.4339</td><td>1,466</td><td>2,007</td><td>1,819</td></tr></table>
+<table><tr><th>Anomaly Type</th><th>Injected</th><th>Isolation Forest Recall</th><th>Z-Score Recall</th></tr><tr><td>Spike</td><td>1,095</td><td>95.9%</td><td>89.2%</td></tr><tr><td>High overnight usage</td><td>1,095</td><td>53.9%</td><td>39.4%</td></tr><tr><td>Sudden daytime drop</td><td>1,095</td><td>82.7%</td><td>5.2%</td></tr></table>
+<p>Tuning raised test F1 from 0.62 to 0.78; overnight usage is now the weakest type.</p>
+</div>
+<div class='slide' id='slide-11'>
+<div class='slide-number'>11</div>
+<h2>Results: 30-Day Forecast</h2>
+<p>December 2013, all 50 households.</p>
+<table><tr><th>Model</th><th>MAE (kWh)</th><th>RMSE (kWh)</th><th>WAPE</th><th>Mean 30-day energy cost error</th></tr><tr><td>Random Forest</td><td><strong>0.4009</strong></td><td><strong>0.7286</strong></td><td><strong>43.6%</strong></td><td><strong>£24.30</strong></td></tr><tr><td>Repeat last week</td><td>0.4938</td><td>0.9270</td><td>53.7%</td><td>£26.72</td></tr><tr><td>4-week median</td><td>0.4189</td><td>0.7892</td><td>45.6%</td><td>£30.61</td></tr></table>
+<div class='img-container'><img src='figures/forecast_actual_vs_predicted.png' alt='Forecast against actual'></div>
+</div>
+<div class='slide' id='slide-12'>
+<div class='slide-number'>12</div>
+<h2>Is the Data Enough?</h2>
+<p>Retrained on 10 to 50 households, always tested on all 50.</p>
+<table><tr><th>Households</th><th>Training hours (anomaly)</th><th>Anomaly F1</th><th>Forecast MAE</th></tr><tr><td>10</td><td>65,700</td><td>0.674</td><td>0.416</td></tr><tr><td>20</td><td>131,400</td><td>0.771</td><td>0.415</td></tr><tr><td>35</td><td>229,950</td><td>0.776</td><td>0.400</td></tr><tr><td>50</td><td>328,500</td><td><strong>0.779</strong></td><td><strong>0.401</strong></td></tr></table>
+<ul>
+<li>Scores level off: more data would add little.</li>
+<li>1.6 million forecast training rows; full training takes about 24 s on a laptop CPU (no GPU needed).</li>
+</ul>
+</div>
+<div class='slide' id='slide-13'>
+<div class='slide-number'>13</div>
+<h2>Qualitative Result</h2>
+<div class='img-container'><img src='figures/anomaly_detection_timeline.png' alt='Anomaly timeline'></div>
+</div>
+<div class='slide' id='slide-14'>
+<div class='slide-number'>14</div>
+<h2>Live Demonstration</h2>
+<ol>
+<li>Select a household, or upload the anomalous sample CSV.</li>
+<li>Set tariff, sensitivity and horizon.</li>
+<li>Click <strong>Run Full Analysis</strong>.</li>
+<li>Review the 8 tabs, including the Live Monitor replay with alerts.</li>
+</ol>
+</div>
+<div class='slide' id='slide-15'>
+<div class='slide-number'>15</div>
+<h2>Limitations</h2>
+<ul>
+<li>50 London homes, one year.</li>
+<li>No real fault labels; anomalies are injected.</li>
+<li>High overnight usage is found only 54% of the time.</li>
+<li>Hourly forecast error is still high (WAPE 44%).</li>
+<li>First 7 days of a series are not flagged.</li>
+<li>Savings figures are assumptions.</li>
+</ul>
+</div>
+<div class='slide' id='slide-16'>
+<div class='slide-number'>16</div>
+<h2>Conclusion</h2>
+<ul>
+<li>Working end-to-end ML application on real smart meter data.</li>
+<li>Anomaly F1 0.78 against 0.43 for the baseline (0.62 before tuning).</li>
+<li>Forecast MAE 0.40 kWh against 0.49 for repeating last week.</li>
+<li>Next steps: more households, real fault labels, better overnight detection.</li>
+</ul>
+</div>
+</body>
+</html>

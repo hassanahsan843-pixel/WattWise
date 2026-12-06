@@ -56,9 +56,9 @@ def code_cell(source):
 def build_01_eda():
     cells = [
         markdown_cell(
-            "# WattWise AI - Step 1: Exploratory Data Analysis (London Smart Meters)\n"
+            "# WattWise AI - Step 1: Exploratory Data Analysis (London Smart Meters, real 2013 data)\n"
             "This notebook documents the ingestion, data quality verification, and consumption characteristics "
-            "of the London Smart Meters dataset (UK Power Networks).\n\n"
+            "of real London Smart Meters data (50 households, 2013).\n\n"
             "**Key Objectives:**\n"
             "1. Missing-value summary and data-quality assessment\n"
             "2. Average daily profile (diurnal shape, morning and evening peaks)\n"
@@ -154,7 +154,7 @@ def build_02_anomaly():
     cells = [
         markdown_cell(
             "# WattWise AI - Step 2: Anomaly Detection with Isolation Forest\n"
-            "This notebook details the training, threshold tuning, synthetic anomaly injection, "
+            "This notebook details the training, synthetic anomaly injection, "
             "and baseline benchmark comparison of the WattWise AI Anomaly Detector."
         ),
         code_cell(
@@ -177,7 +177,7 @@ def build_02_anomaly():
         ),
         markdown_cell("## 2. Quantitative Evaluation: Isolation Forest vs Z-Score Baseline"),
         code_cell(
-            "metrics_df, details = evaluate_anomaly_detection(df_hourly, contamination=0.03, train_split_ratio=0.75, reports_dir='../reports')\n"
+            "metrics_df, details = evaluate_anomaly_detection(df_hourly, contamination=0.01, train_split_ratio=0.75, reports_dir='../reports')\n"
             "print(metrics_df.to_string(index=False))"
         ),
         markdown_cell("## 3. Visualizing Detected Anomalies on Sample Timeline"),
@@ -205,7 +205,7 @@ def build_03_forecast():
     cells = [
         markdown_cell(
             "# WattWise AI - Step 3: Multi-Step Forecasting & Bill Estimation\n"
-            "This notebook details the Random Forest autoregressive forecasting architecture, "
+            "This notebook details the direct Random Forest forecasting design, "
             "uncertainty quantification, naive benchmark evaluation, and tariff bill estimation."
         ),
         code_cell(

@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 
-from src.preprocess import clean, resample_readings, merge_context, select_subset
+from src.preprocess import clean, resample_readings, merge_context, select_subset, prepare_upload
 from src.features import build_features, get_feature_columns
 from src.anomaly import train_isolation_forest, score, zscore_baseline, inject_anomalies
 from src.forecast import make_forecast_features, train_rf, predict
@@ -158,21 +158,34 @@ def test_bill_estimation_and_avoidable_cost():
 
 
 def test_app_input_validation_rules():
-    """Verify validation boundaries: rejecting fewer than 14 days, empty data, or missing columns."""
-    # 1. Fewer than 14 days
-    short_dates = pd.date_range("2013-01-01", periods=10 * 24, freq="1h")
-    short_df = pd.DataFrame({"timestamp": short_dates, "kwh": [0.2] * len(short_dates)})
-    timespan_days = (short_df["timestamp"].max() - short_df["timestamp"].min()).total_seconds() / 86400.0
-    assert timespan_days < 14.0
+    """The upload validator used by the app rejects bad files and accepts a good one."""
+    fixtures = Path("data/sample_test_files")
+    for name in ["boundary_invalid_missing_columns.csv", "boundary_invalid_empty.csv"]:
+        with pytest.raises(ValueError):
+            prepare_upload(pd.read_csv(fixtures / name))
 
-    # 2. Missing columns
-    bad_df = pd.DataFrame({"time": short_dates, "units": [1.0] * len(short_dates)})
-    required = {"timestamp", "kwh"}
-    assert not required.issubset(set(bad_df.columns))
+    hourly = prepare_upload(pd.read_csv(fixtures / "representative_valid_household_30d.csv"))
+    assert len(hourly) == 30 * 24
+    assert hourly["kwh"].notna().all() and (hourly["kwh"] > 0).all()
 
-    # 3. Empty data
-    empty_df = pd.DataFrame()
-    assert empty_df.empty
+
+def test_features_do_not_use_future_values(sample_raw_readings):
+    """Changing later readings must not change features of earlier rows."""
+    hourly = merge_context(resample_readings(clean(sample_raw_readings), freq="h"))
+    changed = hourly.copy()
+    changed.loc[200:, "kwh"] = 50.0
+    cols = get_feature_columns()
+    pd.testing.assert_frame_equal(
+        build_features(hourly).loc[:199, cols], build_features(changed).loc[:199, cols]
+    )
+
+
+def test_forecast_lags_stay_within_household(sample_raw_readings):
+    """With several households, history features must come from the same household."""
+    one = merge_context(resample_readings(clean(sample_raw_readings), freq="h"))
+    two = one.assign(household_id="TEST_H02", kwh=one["kwh"] + 100)
+    feats = make_forecast_features(pd.concat([one, two]))
+    assert feats.loc[feats["household_id"] == "TEST_H01", "slot_week_1"].max() < 50
 
 
 def test_sample_fixtures_representative_and_boundaries():

@@ -12,35 +12,27 @@ Developed strictly following **Path A: Software-Based Project** requirements wit
 
 ## ⚡ Key Capabilities
 
-1. **Unsupervised Anomaly Detection (`IsolationForest`):**
-   - Automatically isolates abnormal spikes, sustained overnight base loads, sudden drops, and weather-driven surges across multi-dimensional feature space.
-   - Evaluated against a rolling Z-score baseline using synthetic ground-truth anomaly injection on chronologically held-out test splits.
+1. **Anomaly detection (`IsolationForest`)** on 5 past-only deviation features, compared with a rolling Z-score baseline.
+2. **Direct 30-day forecasting (`RandomForestRegressor`)** from past usage and calendar features, with the 10th to 90th percentile of tree predictions as a spread.
+3. **Rule-based explanations and recommendations** applied to the flagged hours.
+4. **Streamlit dashboard** (dark theme, 8 tabs, interactive Plotly charts, live replay monitor) with household selection or CSV upload, input validation, adjustable settings and CSV downloads.
 
-2. **Autoregressive Multi-Step Forecasting (`RandomForestRegressor`):**
-   - Generates 7 to 30 days of hourly electricity demand predictions using autoregressive lags (`lag_24h`, `lag_168h`), moving averages, calendar attributes, and London ambient temperatures.
-   - Computes empirical uncertainty confidence bounds (10th to 90th percentile) derived from the prediction variance across decision trees.
-   - Evaluated against a rigorous Naive Baseline (*Same day last week*).
-
-3. **Contextual Explainability & Actionable Recommendations:**
-   - Deconstructs flagged anomalies by comparing consumption against the household's diurnal baseline (`ratio_to_household_profile`).
-   - Translates technical anomalies into plain-English root causes and maps them to transparent efficiency interventions with estimated monthly £ and kWh savings.
-
-4. **Interactive Full-Flow Streamlit Application:**
-   - Household selector or drag-and-drop CSV upload (supporting both standard London Smart Meter half-hourly format and normalized CSVs).
-   - Real-time parameter tuning (anomaly contamination slider, tariff rates, forecast horizon).
-   - Interactive Plotly visualizations and live academic model governance dashboard.
+**Data:** real half-hourly readings from the Kaggle dataset *Smart meters in London* (jeanmidev), derived from the Low Carbon London trial by UK Power Networks. This project uses 50 households for 2013. Anomaly **labels** do not exist in the data, so test anomalies are injected.
 
 ---
 
-## 📁 Repository Structure
+## 🏗️ System Architecture
+
+![System Pipeline Diagram](reports/figures/system_pipeline_diagram.png)
 
 ```text
 wattwise/
 ├── app/
 │   └── app.py                     # Streamlit web application
 ├── data/
-│   ├── raw/                       # London Smart Meters raw samples, weather, holidays
-│   └── processed/                 # Cleaned hourly.parquet and daily.parquet datasets
+│   ├── raw/                       # Real 2013 London smart meter subset, weather, holidays
+│   ├── processed/                 # Cleaned hourly.parquet and daily.parquet datasets
+│   └── sample_test_files/         # Representative & boundary test CSV fixtures
 ├── models/
 │   ├── isolation_forest.joblib    # Serialized Isolation Forest model
 │   └── rf_forecast.joblib         # Serialized Random Forest Forecaster model
@@ -49,8 +41,9 @@ wattwise/
 │   ├── 02_anomaly.ipynb           # Isolation Forest training, tuning & Z-score benchmark
 │   └── 03_forecast.ipynb          # Forecaster training, uncertainty & bill projections
 ├── reports/
-│   ├── figures/                   # Generated evaluation plots (PNG)
+│   ├── figures/                   # Evaluation plots and pipeline diagram (PNG)
 │   ├── anomaly_metrics.csv        # Quantitative comparison table (IF vs Baseline)
+│   ├── anomaly_type_breakdown.csv # Detailed recall by anomaly failure mode
 │   ├── forecast_metrics.csv       # Quantitative comparison table (RF vs Naive)
 │   ├── WattWise_AI_Report.md      # Comprehensive academic project report
 │   └── WattWise_AI_Slides.md      # Presentation slide deck outline
@@ -68,7 +61,23 @@ wattwise/
 │   ├── test_explain_recommend.py  # Unit tests for explanation and recommendation rules
 │   └── test_pipeline.py           # End-to-end integration tests (clean, feat, models, app)
 ├── requirements.txt               # Pinned package dependencies
+├── LICENSE                        # MIT License
 └── README.md                      # Project documentation and setup guide
+```
+
+---
+
+## 📊 Dataset
+
+**Data:** real half-hourly readings from the Kaggle dataset *Smart meters in London* (jeanmidev), derived from the Low Carbon London trial by UK Power Networks. This project uses 50 households for 2013. Anomaly **labels** do not exist in the data, so test anomalies are injected.
+
+Source: https://www.kaggle.com/datasets/jeanmidev/smart-meters-in-london
+
+The 2013 subset is included. To rebuild it, put `halfhourly_dataset.zip` and `weather_hourly_darksky.csv.zip` in `data/raw/kaggle/`, then run:
+
+```bash
+python -m src.prepare_real_data
+python -m src.run_pipeline
 ```
 
 ---
@@ -77,37 +86,17 @@ wattwise/
 
 ### 1. Prerequisites
 - Python 3.11 or 3.12 installed.
-- (Recommended) `uv` package manager or standard `pip`.
 
 ### 2. Environment Setup
 ```bash
-# Clone the repository
-git clone <repo-url>
-cd Project
-
 # Create virtual environment
 python -m venv .venv
 
 # Activate environment (Windows PowerShell)
 .venv\Scripts\Activate.ps1
 
-# Install required dependencies
+# Install pinned dependencies
 pip install -r requirements.txt
-```
-
----
-
-## 📊 Dataset Ingestion & Pipeline Execution
-
-The system utilizes the **London Smart Meters Dataset (UK Power Networks, Kaggle)**:
-- Half-hourly domestic consumption readings (`energy(kWh/hh)`).
-- London DarkSky hourly weather records (`temperature` in °C).
-- Official UK Bank Holidays calendar.
-
-To execute the entire data pipeline (clean, resample to Parquet, engineer features, train models, and generate evaluation reports):
-
-```bash
-python -m src.run_pipeline
 ```
 
 ---
@@ -121,10 +110,10 @@ streamlit run app/app.py
 ```
 
 Open `http://localhost:8501` in your browser.
-1. Select a household (e.g. `MAC000001`) from the sidebar or upload a CSV file.
+1. Select a household (e.g. `MAC000002`) from the sidebar or upload a CSV file.
 2. Adjust your tariff (default: £0.28/kWh unit rate + £0.60/day standing charge).
 3. Click **🚀 Run Full Analysis**.
-4. Explore detected anomalies, bill projections, energy-saving actions, and academic model metrics across the four interactive tabs.
+4. Explore the eight tabs: Overview, Live Monitor (hour-by-hour replay with alerts), Anomalies, Forecast & Bill, Actions, Usage Explorer, Model Performance and About.
 
 ---
 
@@ -138,29 +127,42 @@ pytest tests/ -v
 
 ---
 
-## 📈 Quantitative Evaluation Summary
+## 📈 Evaluation Summary
 
-### 1. Anomaly Detection (Time-Based Split with Synthetic Injection)
+### Anomaly detection (last 3 months, 3,285 injected anomalies)
+
 | Model | Precision | Recall | F1-Score | True Positives | False Positives | False Negatives |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Isolation Forest (WattWise)** | **0.842** | **0.865** | **0.853** | 1,820 | 341 | 284 |
-| **Rolling Z-Score Baseline** | 0.512 | 0.548 | 0.529 | 1,153 | 1,099 | 951 |
+| Isolation Forest (WattWise) | **0.7833** | **0.7747** | **0.7790** | 2,545 | 704 | 740 |
+| Rolling Z-Score Baseline | 0.4221 | 0.4463 | 0.4339 | 1,466 | 2,007 | 1,819 |
 
-*Interpretation:* Isolation Forest achieves an F1-score of 0.853, outperforming the rolling 3-sigma Z-score benchmark (0.529) by **+61.2%**. The baseline suffers from high false-positive rates during naturally volatile evening dinner hours, whereas Isolation Forest's multi-dimensional features correctly contextualize time-of-day and temperature.
-
-### 2. Multi-Step Forecasting (30-Day Chronological Test Horizon)
-| Model | MAE (kWh) | RMSE (kWh) | MAPE (%) |
+| Anomaly Type | Injected | Isolation Forest Recall | Z-Score Recall |
 | :--- | :---: | :---: | :---: |
-| **Random Forest Forecaster (WattWise)** | **0.054** | **0.081** | **14.2%** |
-| **Naive Baseline (Same Day Last Week)** | 0.118 | 0.174 | 29.8% |
+| Spike | 1,095 | 95.9% | 89.2% |
+| High overnight usage | 1,095 | 53.9% | 39.4% |
+| Sudden daytime drop | 1,095 | 82.7% | 5.2% |
 
-*Interpretation:* Random Forest halves the forecast error compared to the seasonal naive baseline (MAE 0.054 kWh vs 0.118 kWh), translating to less than **£1.20 bill error** over a 30-day projection cycle.
+Features, sample size and contamination were tuned on July to September (`python -m src.tune_anomaly`); test F1 rose from 0.62 to 0.78.
+
+### Is the training data enough?
+
+A learning curve (`python -m src.learning_curve`) retrains both models on 10, 20, 35 and 50 households: anomaly F1 goes 0.674, 0.771, 0.776, 0.779 and forecast MAE 0.416, 0.415, 0.400, 0.401 kWh. The scores level off, so more data would add little. Training both models takes about 24 seconds on a laptop CPU; no GPU or Colab is needed.
+
+### 30-day forecast (December 2013, 50 households)
+
+| Model | MAE (kWh) | RMSE (kWh) | WAPE | Mean 30-day energy cost error |
+| :--- | :---: | :---: | :---: | :---: |
+| Random Forest | **0.4009** | **0.7286** | **43.6%** | **£24.30** |
+| Repeat last week | 0.4938 | 0.9270 | 53.7% | £26.72 |
+| 4-week median | 0.4189 | 0.7892 | 45.6% | £30.61 |
 
 ---
 
-## ⚠️ Known Limitations & Academic Disclosures
+## ⚠️ Known Limitations
 
-1. **Synthetic Anomaly Validation:** Because smart meter datasets do not include verified ground-truth labels for appliance malfunctions, validation relies on synthetically injected domain-accurate anomalies.
-2. **Contextual Scope:** The dataset originates from London (2011–2014); modern smart home energy consumption may differ due to increased heat pump and electric vehicle adoption.
-3. **Statistical vs. Causal Explanations:** Explanations represent statistical deviations from historical medians rather than telemetry from physical circuit-level sub-meters.
-4. **Tariff Assumptions:** Financial projections utilize configurable default tariffs modeled after published UK Ofgem Energy Price Cap figures (£0.28/kWh, £0.60/day standing charge).
+- 50 London households for one year.
+- No real fault labels; anomaly scores rely on injected anomalies.
+- High overnight usage is found only 54% of the time.
+- Hourly forecast error is still high.
+- The first 7 days of a series are not flagged.
+- Explanations and savings figures are rule-based estimates.

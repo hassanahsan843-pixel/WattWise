@@ -2,11 +2,7 @@
 import pandas as pd
 import warnings
 
-# Use fastparquet on Windows environments where pyarrow C++ binaries might be restricted
-try:
-    pd.set_option("io.parquet.engine", "fastparquet")
-except Exception:
-    pass
+# Parquet engine: pandas default ("auto") tries pyarrow first, then fastparquet
 
 # Suppress pandas deprecation warnings
 warnings.filterwarnings("ignore", category=UserWarning)

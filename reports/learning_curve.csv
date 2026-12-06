@@ -1,0 +1,5 @@
+households_for_training,anomaly_training_hours,anomaly_precision,anomaly_recall,anomaly_f1,forecast_training_rows,forecast_mae_kwh,train_seconds_if,train_seconds_rf
+10,65700,0.5249,0.94,0.6736,325440,0.4164,2.9,3.5
+20,131400,0.6791,0.891,0.7708,650880,0.4148,3.3,6.1
+35,229950,0.7382,0.8189,0.7764,1139040,0.3998,4.7,12.0
+50,328500,0.7833,0.7747,0.779,1627200,0.4009,5.9,18.0

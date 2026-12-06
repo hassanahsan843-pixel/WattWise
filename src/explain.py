@@ -1,6 +1,6 @@
 """
 explain.py - Explaining electricity anomalies with contextual breakdown,
-feature attribution, and natural language descriptions.
+supporting context, and natural language descriptions.
 """
 
 from typing import Dict, Any, Optional, List, Union
@@ -11,8 +11,6 @@ import pandas as pd
 def explain_anomaly(
     row: Union[pd.Series, dict],
     household_profile: Optional[pd.DataFrame] = None,
-    shap_values: Optional[Any] = None,
-    feature_names: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Generate actionable, human-interpretable explanations for an anomalous electricity reading.
@@ -26,8 +24,6 @@ def explain_anomaly(
     Args:
         row: Series or dict representing an hourly reading (must include timestamp, kwh, and features).
         household_profile: Optional DataFrame with ['dayofweek', 'hour', 'profile_median'].
-        shap_values: Optional SHAP values array or object for local attribution.
-        feature_names: Optional list of feature names corresponding to shap_values.
 
     Returns:
         Dictionary containing explanation metrics and descriptive text.
@@ -36,7 +32,7 @@ def explain_anomaly(
 
     ts = pd.to_datetime(row_dict.get("timestamp", "2013-01-01 00:00:00"))
     hour = int(row_dict.get("hour", ts.hour))
-    dayofweek = int(row_dict.get("dayofweek", getattr(ts, "day_of_week", getattr(ts, "dayofweek", 0))))
+    dayofweek = int(row_dict.get("dayofweek", ts.day_of_week))
     actual_kwh = float(row_dict.get("kwh", 0.0))
     temp = float(row_dict.get("temperature", 12.0))
     rolling_24 = float(row_dict.get("rolling_24h_mean", actual_kwh))
@@ -103,27 +99,15 @@ def explain_anomaly(
             pattern_type = "normal"
             explanation_text = f"Normal consumption of {actual_kwh:.2f} kWh at {hour:02d}:00 consistent with household profile."
 
-    # Top contributing features
-    top_3_features = []
-    if shap_values is not None and feature_names is not None:
-        try:
-            # Sort by absolute SHAP attribution
-            indexed_shaps = list(zip(feature_names, np.abs(shap_values)))
-            indexed_shaps.sort(key=lambda x: x[1], reverse=True)
-            top_3_features = [f"{name} (impact: {val:.3f})" for name, val in indexed_shaps[:3]]
-        except Exception:
-            top_3_features = []
-
-    if not top_3_features:
-        # Statistical deviation ranking fallback
-        feature_deviations = [
-            ("ratio_to_household_profile", abs(multiplier - 1.0)),
-            ("rolling_24h_mean", abs(actual_kwh - rolling_24)),
-            ("temperature_effect", abs(15.0 - temp) / 10.0),
-            ("lag_24h_delta", abs(actual_kwh - float(row_dict.get("lag_24h", actual_kwh)))),
-        ]
-        feature_deviations.sort(key=lambda x: x[1], reverse=True)
-        top_3_features = [f[0] for f in feature_deviations[:3]]
+    # Largest simple deviations, shown as supporting context (not model attribution)
+    feature_deviations = [
+        ("ratio_to_household_profile", abs(multiplier - 1.0)),
+        ("rolling_24h_mean", abs(actual_kwh - rolling_24)),
+        ("temperature_effect", abs(15.0 - temp) / 10.0),
+        ("lag_24h_delta", abs(actual_kwh - float(row_dict.get("lag_24h", actual_kwh)))),
+    ]
+    feature_deviations.sort(key=lambda item: item[1], reverse=True)
+    top_3_features = [name for name, _ in feature_deviations[:3]]
 
     return {
         "timestamp": str(ts),

@@ -2,7 +2,7 @@
 bill.py - Electricity bill estimation and tariff calculations for WattWise AI.
 
 Converts predicted and actual kilowatt-hour consumption into GBP currency (£)
-using realistic UK energy tariffs (variable unit rate + daily standing charge).
+using configurable tariffs (variable unit rate + daily standing charge).
 """
 
 from typing import Dict, Any, Union, Optional
@@ -10,7 +10,7 @@ import pandas as pd
 import numpy as np
 
 
-# Standard default tariff based on published UK Ofgem Energy Price Cap benchmarks:
+# Standard default tariff (illustrative values, editable in the app):
 # - Unit rate: £0.28 per kWh
 # - Standing charge: £0.60 per day
 DEFAULT_TARIFF_PER_KWH = 0.28

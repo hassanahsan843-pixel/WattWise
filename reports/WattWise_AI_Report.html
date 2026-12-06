@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>WattWise AI - Academic Project Report</title>
+<style>
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        color: #0F172A;
+        line-height: 1.6;
+        padding: 40px 60px;
+        max-width: 900px;
+        margin: 0 auto;
+    }
+    h1 { color: #1E3A8A; border-bottom: 2px solid #E2E8F0; padding-bottom: 8px; font-size: 26px; }
+    h2 { color: #1E40AF; margin-top: 28px; font-size: 20px; border-bottom: 1px solid #E2E8F0; padding-bottom: 4px; }
+    h3 { color: #2563EB; margin-top: 20px; font-size: 16px; }
+    h4 { color: #475569; font-size: 14px; margin-bottom: 4px; }
+    p, li { font-size: 13.5px; color: #334155; }
+    li { margin-bottom: 4px; }
+    code { background: #F1F5F9; color: #0F172A; padding: 2px 5px; border-radius: 4px; font-size: 12.5px; }
+    pre { background: #0F172A; color: #F8FAFC; padding: 14px; border-radius: 6px; font-size: 12px; overflow-x: auto; }
+    .table-container { margin: 16px 0; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { border: 1px solid #CBD5E1; padding: 8px 12px; text-align: left; }
+    th { background: #F1F5F9; font-weight: 600; color: #1E293B; }
+    tr:nth-child(even) { background: #F8FAFC; }
+    .img-container { text-align: center; margin: 20px 0; }
+    .img-container img { max-width: 100%; height: auto; border: 1px solid #E2E8F0; border-radius: 6px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+    .caption { font-size: 12px; color: #64748B; margin-top: 6px; }
+    hr { border: none; border-top: 1px solid #E2E8F0; margin: 24px 0; }
+    @media print {
+        body { padding: 10px 20px; max-width: 100%; }
+        h1, h2, h3 { page-break-after: avoid; }
+        table, pre, .img-container { page-break-inside: avoid; }
+    }
+</style>
+</head>
+<body>
+<h1>AI2002 Semester Project Report (Path A: Software-Based)</h1>
+<p><strong>Project Title:</strong> WattWise AI: Electricity Anomaly Detection and Bill Forecasting<br></p>
+<p><strong>Group No.:</strong> ___________________________<br></p>
+<p><strong>Section:</strong> _____________________________<br></p>
+<p><strong>Member 1 (Name &amp; Roll#):</strong> _____________________________<br></p>
+<p><strong>Member 2 (Name &amp; Roll#):</strong> _____________________________<br></p>
+<p><strong>Member 3 (Name &amp; Roll#):</strong> _____________________________<br></p>
+<hr>
+<h2>1. Problem Statement and Real-World Justification</h2>
+<p>Households usually learn about their electricity use from a bill that arrives after the money is spent. A heater left on, a faulty timer or a tripped circuit can go unnoticed for weeks.</p>
+<ul>
+<li><strong>User:</strong> a household bill payer with a smart meter.</li>
+<li><strong>Need:</strong> know when usage is unusual, roughly why, what the next bill may be, and what to check.</li>
+<li><strong>Input:</strong> half-hourly or hourly kWh readings (at least 14 days) and the tariff.</li>
+<li><strong>Processing:</strong> feature engineering, Isolation Forest, Random Forest regression.</li>
+<li><strong>Output:</strong> flagged hours with a short explanation, a 7 to 30 day forecast and bill estimate, and suggested actions.</li>
+<li><strong>Expected impact:</strong> earlier detection of waste or faults and fewer surprise bills. This impact has not been measured with real users.</li>
+</ul>
+<h3>1.1 Selected path</h3>
+<p>Path A (software). Both core outputs come from trained ML models, and users interact with them through a Streamlit application.</p>
+<h2>2. Objectives</h2>
+<ol>
+<li>Flag abnormal hourly consumption without needing labelled historical faults.</li>
+<li>Describe each flag in plain English relative to the household's usual pattern.</li>
+<li>Forecast hourly consumption up to 30 days ahead and convert it into a bill estimate.</li>
+<li>Suggest actions for the detected pattern.</li>
+<li>Deliver all of this in a Streamlit application with input validation.</li>
+</ol>
+<h2>3. Methodology, System Architecture and Pipeline</h2>
+<p><strong>Methodology.</strong> (1) Extract 50 complete households from the public dataset. (2) Clean, fill short gaps and aggregate to hourly readings; add temperature and holidays. (3) Engineer past-only features. (4) Train an Isolation Forest (anomalies) and a Random Forest (forecast). (5) Tune hyperparameters on validation periods. (6) Evaluate on later, held-out test periods against simple baselines. (7) Turn model output into explanations, a bill range and actions, and serve everything through a Streamlit application.<br></p>
+<div class='img-container'><img src='figures/system_pipeline_diagram.png' alt='System pipeline'></div>
+<h2>4. Dataset</h2>
+<p><strong>Data:</strong> real half-hourly readings from the Kaggle dataset *Smart meters in London* (jeanmidev), derived from the Low Carbon London trial by UK Power Networks. This project uses 50 households for 2013. Anomaly <strong>labels</strong> do not exist in the data, so test anomalies are injected.<br></p>
+<ul>
+<li><strong>Source:</strong> https://www.kaggle.com/datasets/jeanmidev/smart-meters-in-london</li>
+<li><strong>Related work:</strong> the public Kaggle notebook *London smart meter analysis of half-hourly data* (nwheeler443) was used only to understand the data. It is exploratory analysis; no code from it is used in this project.</li>
+<li><strong>Selection:</strong> from half-hourly blocks 0 to 2 (150 households), the 50 with the most complete 2013 records (at least 99.99%). Done by <code>src/prepare_real_data.py</code>.</li>
+<li><strong>Size:</strong> 875,976 half-hourly readings, aggregated to 438,000 hourly rows.</li>
+<li><strong>Fields:</strong> <code>LCLid</code> (household), <code>tstp</code> (timestamp), <code>energy(kWh/hh)</code>.</li>
+<li><strong>Context:</strong> hourly London DarkSky temperature from the same dataset and UK bank holiday dates.</li>
+<li><strong>Consumption (hourly):</strong> mean 0.770 kWh, median 0.414 kWh, maximum 18.0 kWh; some hours are zero.</li>
+<li><strong>Target:</strong> hourly kWh for forecasting. Anomaly detection has no training labels.</li>
+<li><strong>Data limitations:</strong> one city, one year, 50 households chosen for completeness, so they may not represent all homes.</li>
+</ul>
+<h3>4.1 Preprocessing</h3>
+<ol>
+<li>Standardise column names and types; drop duplicate timestamps.</li>
+<li>Interpolate gaps of up to 3 half-hours; flag longer gaps.</li>
+<li>Sum half-hours into hourly kWh.</li>
+<li>Drop hours with no reading at all.</li>
+<li>Join temperature and the holiday flag.</li>
+</ol>
+<h2>5. Features</h2>
+<p>All history-based features use past readings only.</p>
+<p><strong>Anomaly detector (6 features):</strong><br></p>
+<ul>
+<li><code>log_ratio_to_profile</code>: log of the reading divided by the household's usual level, the median of earlier readings in the same weekday and hour. A log ratio treats "10 times lower" as strongly as "10 times higher", so drops stand out as clearly as spikes.</li>
+<li><code>diff_from_profile_kwh</code>: the reading minus that usual level, in kWh, which separates large loads from small changes in a home that uses little.</li>
+<li><code>log_ratio_to_24h_mean</code>: log of the reading divided by the previous 24-hour mean.</li>
+<li><code>diff_lag_24h</code>, <code>diff_lag_168h</code>: change from the same hour yesterday and last week, scaled by recent variability.</li>
+<li><code>hour</code>: hour of day.</li>
+</ul>
+<p>The first 7 days of any series are a warm-up: they build the baseline and are never flagged.</p>
+<p><strong>Forecaster (15 features),</strong> all computed from data before the forecast start:<br></p>
+<ul>
+<li>the same weekday and hour in each of the last 4 weeks, with their median and mean;</li>
+<li>median and mean for that hour of day over the last 28 days;</li>
+<li>average level over the last 7 and 28 days;</li>
+<li>hour, weekday, holiday flag, seasonal temperature estimate and days ahead.</li>
+</ul>
+<h2>6. Algorithms and Justification</h2>
+<h3>6.1 Isolation Forest</h3>
+<p>Real meter data has no reliable fault labels, so an unsupervised method is needed. Isolation Forest splits the data at random; unusual points are separated in fewer splits and so receive a higher anomaly score. A fixed kWh threshold would not work, because 1 kWh can be normal at 19:00 and abnormal at 03:00.</p>
+<ul>
+<li>Input: the 6 features for one hour. Output: score and flag. Decision supported: whether to investigate that hour.</li>
+<li>Settings: 150 trees, 4,096 readings sampled per tree, contamination 0.01, seed 42.</li>
+<li>These settings and the feature set were chosen on a separate validation period (Section 6.3).</li>
+</ul>
+<h3>6.2 Random Forest Regressor</h3>
+<p>Household electricity use depends non-linearly on time of day, weekday and the home's own recent habits. A Random Forest handles this tabular input without feature scaling, trains quickly on a CPU, and its individual trees give a spread of predictions. LSTM and Prophet were considered but not implemented.</p>
+<ul>
+<li>Input: the 15 features for one future hour. Output: kWh for that hour. Predictions are never fed back as inputs.</li>
+<li>Training rows: for every household, a forecast start each week and up to 30 days ahead.</li>
+<li>Settings: 60 trees, maximum depth 16, minimum 50 samples per leaf, 10% sample per tree, 80% of the features considered at each split (chosen on validation, Section 6.3).</li>
+<li>The shaded range is the 10th to 90th percentile of tree predictions. It is not a calibrated confidence interval.</li>
+</ul>
+<p><strong>Design history:</strong> the first version predicted one hour at a time and fed predictions back as lags. On real data it was worse than repeating last week (MAE 0.593 against 0.494 on December). It was replaced by the direct design above, chosen by comparing options on November. December had therefore been seen once before the final model was scored.<br></p>
+<h3>6.3 Hyperparameter tuning</h3>
+<p>All choices were made on validation periods that come before the test period; the test months were not used.</p>
+<p><strong>Isolation Forest</strong> (<code>src/tune_anomaly.py</code>, results in <code>reports/anomaly_tuning.csv</code>): trained on January to June and validated on July to September with injected anomalies, averaged over two injection seeds. The grid was 2 feature sets x 3 sample sizes per tree (256, 1,024, 4,096) x 5 contamination values (0.005 to 0.02).<br></p>
+<table><tr><th>Validation setting</th><th>Precision</th><th>Recall</th><th>F1</th><th>Drop recall</th></tr><tr><td>Original 5 features, 256 samples, contamination 0.01</td><td>0.70</td><td>0.56</td><td>0.62</td><td>1%</td></tr><tr><td><strong>Chosen: 6 features, 4,096 samples, contamination 0.01</strong></td><td><strong>0.74</strong></td><td><strong>0.77</strong></td><td><strong>0.76</strong></td><td><strong>71%</strong></td></tr></table>
+<p>Most of the gain came from the new log-ratio features: the original features measured change relative to recent variability, so a home falling from 0.4 to 0 kWh did not look unusual. Larger samples per tree helped a little more.</p>
+<p><strong>Random Forest</strong> (<code>src/tune_forecast.py</code>, results in <code>reports/forecast_tuning.csv</code>): trained on data up to 1 November and validated on the following 30 days. The grid was minimum leaf size (20, 50, 100, 200, 400) x sample per tree (10%, 20%) x share of features per split (33%, 50%, 80%). Validation MAE varied only between 0.389 and 0.391 kWh across all 30 settings, so the forecaster is not sensitive to these settings. The setting with the lowest RMSE was kept; the test result is practically unchanged (RMSE 0.7286 against 0.7276 before tuning).<br></p>
+<h2>7. Implementation</h2>
+<ul>
+<li><code>src/preprocess.py</code>, <code>src/features.py</code>: cleaning, upload validation and features.</li>
+<li><code>src/anomaly.py</code>, <code>src/forecast.py</code>: models and evaluation.</li>
+<li><code>src/bill.py</code>, <code>src/explain.py</code>, <code>src/recommend.py</code>: tariff arithmetic, rule-based explanations and action mapping. These are post-processing, not ML.</li>
+<li><code>src/run_pipeline.py</code>: rebuilds processed data, models, metrics and figures.</li>
+<li><code>src/prepare_real_data.py</code>: extracts the 50 households from the Kaggle download; <code>src/tune_anomaly.py</code>, <code>src/tune_forecast.py</code>: validation tuning; <code>src/learning_curve.py</code>: data-size check.</li>
+<li><code>app/app.py</code>, <code>app/theme.py</code>: Streamlit dashboard with eight tabs: overview, a live monitor that replays readings hour by hour with alerts, anomalies, forecast and bill, actions, a usage explorer (weekly heatmap, load duration curve, temperature relationship), model performance with tuning charts, and project information.</li>
+</ul>
+<h2>8. Testing</h2>
+<p>16 automated tests in <code>tests/</code> pass. They cover cleaning, resampling, features, model outputs, bill arithmetic, upload rejection of invalid files, absence of future values in anomaly features, and forecast history features staying within one household. Sample valid, anomalous and invalid CSV files are in <code>data/sample_test_files/</code>. Details are in <code>reports/testing_evidence.md</code>.</p>
+<h2>9. Results</h2>
+<h3>9.1 Anomaly detection</h3>
+<p>Chronological split: first 75% of the year for training, last 25% (109,500 hours) for testing. Synthetic anomalies (3% of test rows) provide the ground truth.</p>
+<table><tr><th>Model</th><th>Precision</th><th>Recall</th><th>F1-Score</th><th>True Positives</th><th>False Positives</th><th>False Negatives</th></tr><tr><td>Isolation Forest (WattWise)</td><td><strong>0.7833</strong></td><td><strong>0.7747</strong></td><td><strong>0.7790</strong></td><td>2,545</td><td>704</td><td>740</td></tr><tr><td>Rolling Z-Score Baseline</td><td>0.4221</td><td>0.4463</td><td>0.4339</td><td>1,466</td><td>2,007</td><td>1,819</td></tr></table>
+<table><tr><th>Anomaly Type</th><th>Injected</th><th>Isolation Forest Recall</th><th>Z-Score Recall</th></tr><tr><td>Spike</td><td>1,095</td><td>95.9%</td><td>89.2%</td></tr><tr><td>High overnight usage</td><td>1,095</td><td>53.9%</td><td>39.4%</td></tr><tr><td>Sudden daytime drop</td><td>1,095</td><td>82.7%</td><td>5.2%</td></tr></table>
+<div class='img-container'><img src='figures/anomaly_detection_timeline.png' alt='Anomaly timeline'></div>
+<div class='img-container'><img src='figures/anomaly_score_distribution.png' alt='Anomaly score distribution'></div>
+<p><strong>Interpretation and error analysis:</strong> Isolation Forest beats the baseline on precision, recall and F1 (0.78 against 0.43). Tuning raised its test F1 from 0.62 to 0.78, and sudden-drop recall from 1.6% to 82.7%, while the Z-score baseline still finds only 5% of drops. <strong>The cost is high overnight usage: recall fell from 69.9% to 53.9%</strong>, so it is now the weakest type. The model still misses 23% of injected anomalies, and about 22% of its flags are counted as false alarms, although some may be genuine unusual events that have no label.<br></p>
+<h3>9.2 Forecasting</h3>
+<p>The model is trained on data before the last 30 days and forecasts all 720 hours for all 50 households, with no access to actual test values or test-period weather. Hours with no reading are not scored. WAPE is total absolute error divided by total consumption.</p>
+<table><tr><th>Model</th><th>MAE (kWh)</th><th>RMSE (kWh)</th><th>WAPE</th><th>Mean 30-day energy cost error</th></tr><tr><td>Random Forest</td><td><strong>0.4009</strong></td><td><strong>0.7286</strong></td><td><strong>43.6%</strong></td><td><strong>£24.30</strong></td></tr><tr><td>Repeat last week</td><td>0.4938</td><td>0.9270</td><td>53.7%</td><td>£26.72</td></tr><tr><td>4-week median</td><td>0.4189</td><td>0.7892</td><td>45.6%</td><td>£30.61</td></tr></table>
+<div class='img-container'><img src='figures/forecast_actual_vs_predicted.png' alt='Forecast against actual'></div>
+<p><strong>Interpretation:</strong> the Random Forest has the lowest error on every measure: MAE is 19% below repeating last week and 4% below the 4-week median. Errors are still large (WAPE 44%) because a single home's hour-by-hour use is very irregular. Peaks are usually under-predicted.<br></p>
+<h3>9.3 Is the training data enough?</h3>
+<p>To check whether more data would help, both models were retrained on 10, 20, 35 and 50 randomly chosen households and always tested on all 50 (<code>src/learning_curve.py</code>, <code>reports/learning_curve.csv</code>).</p>
+<table><tr><th>Households for training</th><th>Anomaly training hours</th><th>Anomaly F1</th><th>Forecast training rows</th><th>Forecast MAE (kWh)</th></tr><tr><td>10</td><td>65,700</td><td>0.674</td><td>325,440</td><td>0.416</td></tr><tr><td>20</td><td>131,400</td><td>0.771</td><td>650,880</td><td>0.415</td></tr><tr><td>35</td><td>229,950</td><td>0.776</td><td>1,139,040</td><td>0.400</td></tr><tr><td>50</td><td>328,500</td><td><strong>0.779</strong></td><td>1,627,200</td><td><strong>0.401</strong></td></tr></table>
+<p>Both curves level off after about 35 households: going from 35 to 50 changes F1 by 0.003 and MAE by 0.001. More households from the same dataset would therefore add little; what limits accuracy is the irregularity of individual homes and the lack of real fault labels, not the amount of data.</p>
+<p><strong>Compute.</strong> Training both final models takes about 24 seconds on an ordinary laptop CPU (6 s for the Isolation Forest, 18 s for the Random Forest). Tree ensembles do not use a GPU, so a cloud notebook such as Google Colab would not change the models or the results.<br></p>
+<h3>9.4 Qualitative behaviour</h3>
+<p>In the anomalous sample file (real readings with injected faults), the spike and all 8 high overnight hours are flagged, plus one real 2.7 kWh midday reading. In the unmodified file only that same reading is flagged.</p>
+<h2>10. Limitations</h2>
+<ol>
+<li>50 households in one city for one year; households were chosen for completeness.</li>
+<li>No real fault labels: anomaly scores rely on injected anomalies. Overnight anomalies are injected as separate hours.</li>
+<li>High overnight usage is found only 54% of the time, and the injected anomalies may be easier or harder than real faults.</li>
+<li>Forecast error is high for individual hours; the bill range is approximate.</li>
+<li>Future temperature is a seasonal estimate, not a weather forecast.</li>
+<li>The first 7 days of a series cannot be flagged.</li>
+<li>Explanations are rules about deviations, not appliance-level causes; savings figures are assumptions.</li>
+<li>Saved production models are trained on the full year, so analysis of bundled households is retrospective. Reported metrics come from separate models trained without the test period.</li>
+<li>If the sensitivity slider is changed, the app refits Isolation Forest on the selected data.</li>
+<li>Tariff defaults (£0.28 per kWh, £0.60 per day) are editable assumptions, applied to 2013 consumption.</li>
+</ol>
+<h2>11. Conclusion</h2>
+<p>WattWise AI shows a complete path from real smart meter readings to anomaly flags, forecasts, bill estimates and suggested actions in a Streamlit application. Both models beat their simple baselines; tuning on validation data raised anomaly F1 from 0.62 to 0.78. Overnight anomalies and forecasting individual hours remain hard.</p>
+</body>
+</html>

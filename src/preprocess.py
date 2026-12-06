@@ -1,6 +1,6 @@
 """
 preprocess.py - Data ingestion, cleaning, resampling, and contextual enrichment
-for the London Smart Meters electricity consumption dataset.
+for the London Smart Meters electricity consumption dataset (real data).
 """
 
 from pathlib import Path
@@ -131,6 +131,7 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
     """
     df = df.copy()
     df["kwh"] = pd.to_numeric(df["kwh"], errors="coerce")
+    df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
     df = df.dropna(subset=["timestamp", "household_id"])
     df = df.drop_duplicates(subset=["household_id", "timestamp"]).sort_values(["household_id", "timestamp"])
 
@@ -283,6 +284,37 @@ def merge_context(
 
     enriched = enriched.drop(columns=["date"], errors="ignore")
     return enriched
+
+
+def prepare_upload(raw: pd.DataFrame) -> pd.DataFrame:
+    """
+    Validate and convert an uploaded meter file into clean hourly data.
+    Raises ValueError with a readable message for invalid input.
+    """
+    aliases = {
+        "lclid": "household_id", "household_id": "household_id",
+        "tstp": "timestamp", "datetime": "timestamp", "timestamp": "timestamp",
+        "energy(kwh/hh)": "kwh", "energy": "kwh", "kwh": "kwh",
+    }
+    df = raw.rename(columns={c: aliases[str(c).strip().lower()] for c in raw.columns
+                             if str(c).strip().lower() in aliases})
+    missing = {"timestamp", "kwh"} - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing required columns: {', '.join(sorted(missing))}")
+    if df.empty:
+        raise ValueError("The file has no data rows.")
+    if "household_id" not in df.columns:
+        df["household_id"] = "UPLOADED_HOME"
+    if df["household_id"].nunique() > 1:
+        raise ValueError("Upload readings for one household at a time.")
+
+    df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
+    df["kwh"] = pd.to_numeric(df["kwh"], errors="coerce")
+    if df["timestamp"].notna().sum() == 0 or df["kwh"].notna().sum() == 0:
+        raise ValueError("No readable timestamps or kWh values were found.")
+
+    hourly = resample_readings(clean(df[["household_id", "timestamp", "kwh"]]), freq="h")
+    return merge_context(hourly.dropna(subset=["kwh"]).reset_index(drop=True))
 
 
 def generate_data_quality_summary(df: pd.DataFrame) -> Dict[str, Any]:

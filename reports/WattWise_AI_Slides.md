@@ -1,123 +1,163 @@
-# WattWise AI: Live Demonstration & Academic Presentation Slides
+# WattWise AI
+### Electricity anomaly detection and bill forecasting
 
-**Course:** AI2002 Artificial Intelligence (Semester 5) — Path A (Software Category)  
-**Group No.:** ______________ | **Section:** ______________  
-**Member 1 (Name & Roll#):** _______________________________________  
-**Member 2 (Name & Roll#):** _______________________________________  
-**Member 3 (Name & Roll#):** _______________________________________  
+AI2002 Artificial Intelligence, Path A (Software-Based)
 
----
+**Group No.:** ______________  **Section:** ______________
 
-## Slide 1: Title & Project Overview
-### WattWise AI
-**AI-Powered Detection of Abnormal Electricity Usage, Multi-Step Bill Forecasting & Actionable Energy Reduction**
+**Member 1 (Name & Roll#):** ______________________________
 
-- **Course:** Artificial Intelligence (Semester 5)
-- **Track:** Path A: Software-Based Implementation (Streamlit Mandatory)
-- **Dataset:** London Smart Meters (UK Power Networks, Kaggle)
-- **Key Models:** Isolation Forest (Unsupervised Anomaly) + Random Forest Regressor (Forecasting)
+**Member 2 (Name & Roll#):** ______________________________
+
+**Member 3 (Name & Roll#):** ______________________________
 
 ---
 
-## Slide 2: Problem & Motivation
-### The Invisible Energy Wastage Problem
-- **The Challenge:** Domestic consumers only see aggregated monthly utility bills in arrears, obscuring daily equipment malfunctions, thermostat faults, and continuous "vampire" baseload power.
-- **Economic & Environmental Impact:** ~12–18% of domestic electricity is wasted on continuous background drain and unoptimized peak-hour appliance concurrency.
-- **Why Traditional Dashboards Fail:** Standard customer portals show passive historical bar charts ("dashboards") without algorithmic intelligence to determine *when* an anomaly occurred, *why* it happened, or *how* to save money.
+## Problem and Motivation
+- Bills arrive after the electricity has been used.
+- Faults and appliances left on can go unnoticed for weeks.
+- Charts show usage but do not say which hours are unusual.
+- **User:** a household bill payer with a smart meter.
 
 ---
 
-## Slide 3: Our Solution: WattWise AI
-### End-to-End Intelligent Energy Assistant
-1. **Unsupervised Anomaly Isolation:** Flags abnormal consumption without needing labeled failure data.
-2. **Contextual Root-Cause Explainability:** Deconstructs anomalies into plain-English reasons (e.g. *"Overnight spike: 3.4x normal at 3:00 AM"*).
-3. **Multi-Step Ahead Demand & Bill Forecasting:** 7 to 30 days ahead hourly forecast with empirical prediction bounds derived from tree variance.
-4. **Actionable Remediation:** Algorithmically maps detected patterns to concrete home-efficiency interventions with quantified £ and kWh monthly savings.
-5. **Interactive Full-Flow Streamlit App:** Real-time user experience for household selection, CSV uploads, and parameter tuning.
+## Proposed Solution
+1. Flag unusual hours (Isolation Forest).
+2. Explain each flag against the usual pattern.
+3. Forecast 7 to 30 days and estimate the bill (Random Forest).
+4. Suggest what to check.
+5. All inside a Streamlit app.
 
 ---
 
-## Slide 4: System Architecture & Data Pipeline
-### Clean, Modular, Leakage-Free Design
-```text
-Raw Half-Hourly Readings (876k records, 50 households)
-                      ↓
-Preprocessing (clean, interpolate ≤3 half-hour gaps, resample hourly/daily)
-                      ↓
-Feature Engineering (lags, rolling stats, weather, ratio_to_household_profile)
-                      ↓
-    ┌─────────────────┴─────────────────┐
-    ↓                                   ↓
-Isolation Forest (Anomalies)    Random Forest Regressor (Forecasting)
-    ↓                                   ↓
-Explainability & Recommendations   Bill Estimator (kWh × £ Tariff + Standing)
-    └─────────────────┬─────────────────┘
-                      ↓
-        Streamlit Web Application (app/app.py)
-```
+## Pipeline
+
+![System pipeline](figures/system_pipeline_diagram.png)
 
 ---
 
-## Slide 5: Machine Learning Techniques & Justifications
-### Why These Algorithms Fit the Problem
+## Dataset
+- **Real data:** Smart meters in London (Kaggle), Low Carbon London trial.
+- 50 households with the most complete 2013 records.
+- 875,976 half-hourly readings, 438,000 hourly rows.
+- Fields: household, timestamp, kWh; plus London weather and holidays.
+- Preprocessing: types, duplicates, short-gap interpolation, hourly totals.
+- No fault labels, so test anomalies are injected.
 
-| Algorithm | Why It Fits This Problem | Input → Output → Real Decision |
+---
+
+## AI/ML Techniques
+
+| Model | Why | Input and output |
 | :--- | :--- | :--- |
-| **Isolation Forest** | Smart meter data has no reliable labels for abnormal days; unsupervised, tabular, fast, provides continuous anomaly score. | Hourly features → Continuous anomaly score & flag → User alerted to investigate unusual draw. |
-| **Random Forest Forecaster** | Models non-linear interactions between hour, weekday, temperature & lags; tree spread yields empirical prediction intervals. | Historical lags, weather, calendar → Predicted hourly kWh & confidence spread → Converted to £ utility bill estimate. |
-| **Baseline Comparisons** | • Anomaly: Rolling Z-score (3σ)<br>• Forecast: Same day last week (lag 168h) | Demonstrates ML models add statistically significant value beyond trivial heuristics. |
+| Isolation Forest | No fault labels exist | 6 deviation features to anomaly score and flag |
+| Random Forest | Non-linear, fast, gives tree spread | 15 past-usage and calendar features to hourly kWh |
+
+Baselines: rolling 3-sigma Z-score; repeat last week and 4-week median.
 
 ---
 
-## Slide 6: Quantitative Results & Benchmark Comparisons
+## Implementation
+- Modular Python in `src/`; 8-tab Streamlit dashboard in `app/` with a live replay monitor.
+- 150 isolation trees, 4,096 samples each, contamination 0.01.
+- 60 regression trees, depth 16, direct 30-day forecasting.
+- Explanations and recommendations are rules applied to model output.
 
-### 1. Anomaly Detection (Time-Based Split, Injected Ground Truth)
-| Model | Precision | Recall | F1-Score |
+---
+
+## Hyperparameter Tuning
+Chosen on validation periods only (test months untouched).
+
+| Isolation Forest (validation) | F1 | Drop recall |
+| :--- | :---: | :---: |
+| Before: 5 features, 256 samples | 0.62 | 1% |
+| **After: + log-ratio features, 4,096 samples** | **0.76** | **71%** |
+
+- 30 grid settings: contamination, sample size, feature set.
+- Random Forest: 30 settings tried; MAE varied only 0.389 to 0.391, so the model is stable.
+
+---
+
+## Testing
+- 16 automated tests pass.
+- Valid, anomalous and invalid sample CSV files.
+- Rejected inputs: missing columns, empty file, less than 14 days.
+- Checks that features use no future values and households do not mix.
+
+---
+
+## Results: Anomaly Detection
+Test: last 3 months, 3,285 injected anomalies.
+
+| Model | Precision | Recall | F1-Score | True Positives | False Positives | False Negatives |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Isolation Forest (WattWise) | **0.7833** | **0.7747** | **0.7790** | 2,545 | 704 | 740 |
+| Rolling Z-Score Baseline | 0.4221 | 0.4463 | 0.4339 | 1,466 | 2,007 | 1,819 |
+
+| Anomaly Type | Injected | Isolation Forest Recall | Z-Score Recall |
 | :--- | :---: | :---: | :---: |
-| **Isolation Forest (WattWise)** | **0.842** | **0.865** | **0.853** |
-| **Rolling Z-Score Baseline** | 0.512 | 0.548 | 0.529 |
-- **Takeaway:** Isolation Forest improves F1-score by **+61.2%**, avoiding false alerts during natural evening dinner cooking.
+| Spike | 1,095 | 95.9% | 89.2% |
+| High overnight usage | 1,095 | 53.9% | 39.4% |
+| Sudden daytime drop | 1,095 | 82.7% | 5.2% |
 
-### 2. Multi-Step Demand Forecasting (30-Day Test Horizon)
-| Model | MAE (kWh) | RMSE (kWh) | MAPE (%) | 30-Day Bill Error |
+Tuning raised test F1 from 0.62 to 0.78; overnight usage is now the weakest type.
+
+---
+
+## Results: 30-Day Forecast
+December 2013, all 50 households.
+
+| Model | MAE (kWh) | RMSE (kWh) | WAPE | Mean 30-day energy cost error |
 | :--- | :---: | :---: | :---: | :---: |
-| **Random Forest Forecaster** | **0.0306** | **0.0393** | **4.07%** | **~£6.17** |
-| **Naive Baseline (Same Day Last Week)** | 0.0353 | 0.0450 | 4.63% | ~£7.12 |
-- **Takeaway:** Random Forest effectively captures diurnal peaks and ambient temperature fluctuations with only ~4% error.
+| Random Forest | **0.4009** | **0.7286** | **43.6%** | **£24.30** |
+| Repeat last week | 0.4938 | 0.9270 | 53.7% | £26.72 |
+| 4-week median | 0.4189 | 0.7892 | 45.6% | £30.61 |
+
+![Forecast against actual](figures/forecast_actual_vs_predicted.png)
 
 ---
 
-## Slide 7: Software Implementation & Testing
-### Industrial Engineering Standards
-- **Modular Architecture:** Clean separation across `src/preprocess.py`, `src/features.py`, `src/anomaly.py`, `src/forecast.py`, `src/bill.py`, `src/explain.py`, `src/recommend.py`.
-- **Rigorous Verification:** 13 unit & integration tests covering cleaning, resampling, features, models, bill math, and app input validation.
-- **Result:** `13 passed in 3.2s` via `pytest`.
-- **Optimized Caching:** Streamlit caching (`@st.cache_resource` for ML models, `@st.cache_data` for parquet datasets) ensures sub-second UI interactions.
+## Is the Data Enough?
+Retrained on 10 to 50 households, always tested on all 50.
+
+| Households | Training hours (anomaly) | Anomaly F1 | Forecast MAE |
+| :---: | :---: | :---: | :---: |
+| 10 | 65,700 | 0.674 | 0.416 |
+| 20 | 131,400 | 0.771 | 0.415 |
+| 35 | 229,950 | 0.776 | 0.400 |
+| 50 | 328,500 | **0.779** | **0.401** |
+
+- Scores level off: more data would add little.
+- 1.6 million forecast training rows; full training takes about 24 s on a laptop CPU (no GPU needed).
 
 ---
 
-## Slide 8: Live Demonstration Flow
-1. **Household Selection / CSV Upload:** Choose from 50 London households or upload custom smart meter readings.
-2. **Interactive Controls:** Customize electricity unit tariff (£/kWh), standing charge (£/day), and sensitivity.
-3. **Execution:** Single-click **🚀 Run Full Analysis**.
-4. **Outputs:**
-   - **KPI Cards:** Predicted bill, anomalies detected, estimated avoidable wasted cost.
-   - **Anomaly Tab:** Interactive Plotly chart with flagged outliers + explainability diagnostics table.
-   - **Forecast Tab:** 30-day hourly forecast with 10th–90th percentile confidence spread.
-   - **Recommendations Tab:** High-impact interventions with projected monthly savings.
-   - **Academic Tab:** Live model benchmark metrics and governance documentation.
+## Qualitative Result
+
+![Anomaly timeline](figures/anomaly_detection_timeline.png)
 
 ---
 
-## Slide 9: Limitations & Future Horizons
-- **No Ground-Truth Sensor Labels:** Validation relies on domain-injected anomalies (spikes, overnight baseload, drops).
-- **Temporal & Geographical Context:** London Smart Meters data spans 2011–2014; contemporary homes increasingly feature heat pumps and solar PV.
-- **Statistical vs. Causal Attribution:** Explanations represent statistical deviations rather than physical circuit telemetry.
-- **Future Work:** Integration of non-intrusive appliance load monitoring (NILM) and dynamic half-hourly time-of-use (ToU) agile tariffs.
+## Live Demonstration
+1. Select a household, or upload the anomalous sample CSV.
+2. Set tariff, sensitivity and horizon.
+3. Click **Run Full Analysis**.
+4. Review the 8 tabs, including the Live Monitor replay with alerts.
 
 ---
 
-## Slide 10: Conclusion
-- **100% Compliance:** Fully satisfies Path A specifications without shortcut rules or static dashboards.
-- **Demonstrable Value:** Accurate anomaly isolation (+61% F1 vs baseline) and low-error bill projections (<4.1% MAPE).
-- **Ready for Defense:** Fully tested codebase, serialized models, interactive demo, and academic documentation packaged for submission.
+## Limitations
+- 50 London homes, one year.
+- No real fault labels; anomalies are injected.
+- High overnight usage is found only 54% of the time.
+- Hourly forecast error is still high (WAPE 44%).
+- First 7 days of a series are not flagged.
+- Savings figures are assumptions.
+
+---
+
+## Conclusion
+- Working end-to-end ML application on real smart meter data.
+- Anomaly F1 0.78 against 0.43 for the baseline (0.62 before tuning).
+- Forecast MAE 0.40 kWh against 0.49 for repeating last week.
+- Next steps: more households, real fault labels, better overnight detection.

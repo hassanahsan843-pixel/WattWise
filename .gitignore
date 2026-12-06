@@ -11,14 +11,15 @@ venv/
 ENV/
 env/
 
-# Data & Models (large binary files)
-*.parquet
-*.joblib
-*.pkl
+# Large Archives & Temporary Caches
 *.zip
+*.pkl
 
 # Testing & Cache
 .pytest_cache/
 .coverage
 htmlcov/
 .ipynb_checkpoints/
+
+# Raw Kaggle downloads (too large to commit)
+data/raw/kaggle/
